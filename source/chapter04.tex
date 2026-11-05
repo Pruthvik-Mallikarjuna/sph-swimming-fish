@@ -1,0 +1,340 @@
+% ===== source/chapter04.tex =====
+\chapter{The fish case in SPHinXsim}\label{ch:sim}%
+% =====================================================================
+\section{Configuration-driven simulation in SPHinXsim}\label{sec:sim_framework}%
+% =====================================================================
+In SPHinXsim, a case is not a main program written for it, as in the SYCL case
+(\cref{sec:sphinxsys_structure}), but a configuration file in the \ac{JSON} format.
+It names the shapes, bodies, materials, boundary conditions, solver parameters and outputs, and
+the engine assembles the simulation from it.
+The engine is written in C++, builds on its own copy of SPHinXsys and uses the same computing-kernel
+classes as the SYCL case (\cref{sec:sycl_ck}).
+In this work, it is built without SYCL, so these kernels run in parallel on \ac{CPU} threads in
+double precision.
+The fish case is run by an engine test program that reads the configuration file and calls five
+stages in turn.
+First, the shapes of the bodies and the boxes of the open boundaries are built.
+The particles are then generated and relaxed, and the bodies, relations and particle dynamics are
+built.
+Finally, the simulation is initialised and run until the end time specified in the file.
+
+The configuration file and the outline files of the shapes are read when the engine starts.
+A change to the domain, the open boundaries, the fish shape, the material parameters, the end time
+or the restart step therefore requires no new build, and the edited files take effect at the next
+start.
+In the SYCL case, these settings are constants in the main program and its header, so each such
+change requires recompiling the program, and only options such as the restart step are specified on
+the command line.
+Apart from a few marked calls to the project files, the engine contains no code specific to the
+fish.
+Its builders are shared across all cases of a given simulation type, so the fluid dynamics, the
+open boundaries and the solid builder used here also serve other cases, each defined by its own
+configuration file.
+
+Each stage is carried out by builders.
+A builder is a group of functions that handles one part of the configuration file.
+The geometry, material and recording builders are shared by all simulation types, while the dynamics
+builders add the particle dynamics of the fluid, the solid and the boundary conditions.
+For each simulation type, a simulation builder calls the other builders in a fixed order, and the
+fish case uses the one for fluid dynamics.
+Many builder functions are optional.
+They look for their block in the configuration file and add their particle dynamics only if the
+block is present, so the same builder serves cases with and without, for example, a solid body or
+open boundaries, depending on what the file contains.
+Parsed settings, shapes and materials are exchanged between the builders via an entity manager,
+which stores each of them under a name.
+Relations are registered in a similar way, under names formed from the body names, and the builders
+retrieve them by these names (\cref{sec:sim_fsi}).
+
+The order of operations is organised by two stage pipelines: one for initialisation and one for the
+time loop.
+A pipeline consists of main steps and named hook points.
+The main steps are written by the simulation builder, which also specifies where in them each hook
+point runs.
+Other builders insert operations at hook points, and running a hook point executes the inserted
+operations in the order in which they were inserted.
+For the fluid simulation, the time-loop pipeline has two main steps: the acoustic step and the
+advection step, as shown in \cref{fig:time_loops}.
+For instance, the open boundaries are applied at the hook point between the two halves of the
+acoustic step, and the solid sub-steps of the fish run at the hook point after the second half.
+Builders add operations to the time loop without changing its main steps, and a hook point at
+which no operation has been inserted does nothing.
+Reading and writing restart files are added in the same way (\cref{sec:restart_sim}).
+
+Before the simulation is built, the particle generation stage places particles in the shapes,
+relaxes them and writes them to a reload file.
+For a solid body, the file also holds the surface normals.
+The bodies of the simulation are then created from this file rather than from the shapes, and the
+relaxation itself is described with the case in \cref{sec:sim_case}.
+
+Features that the engine does not yet provide are added as project files.
+A project is kept in a separate repository with a fixed layout of extra source files, cases and
+documentation.
+The engine calls the extra code at a few marked places, which are compiled only when the project
+option of the build is enabled.
+A feature is first developed and reviewed in this form, then moved into the engine.
+The fish case is such a project, and its composite material and active-strain model are project
+files (\cref{sec:sim_material}).
+%
+% =====================================================================
+\section{Case definition}\label{sec:sim_case}%
+% =====================================================================
+The complete fish case is defined in a single configuration file, which is provided in \cref{app:json}.
+Its geometry block sets the domain of \cref{sec:open_boundaries} and a particle spacing of
+\SI{2.5}{\milli\metre} for the water.
+The fish is given its own resolution through two adaptation ratios, so that, as in the SYCL case, its
+particle spacing is half that of the water (\SI{1.25}{\milli\metre}), and its smoothing length is 1.15
+times this spacing (\cref{sec:sphinxsys_structure}).
+Six shapes are defined in this block.
+The fish is read from a data file containing the outline of \cref{eq:fish_outline}, and the water is
+the rectangle of the domain with the same outline subtracted.
+Three further data files describe the upper muscle, the lower muscle and the bone, which are used
+only to assign the material regions of the fish (\cref{sec:sim_material}).
+The sixth shape is the rectangle of the domain itself, which is used only for the relaxation of the
+water.
+The block closes with the four boxes of the bidirectional buffers.
+
+All values in the file are given in SI units.
+From two characteristic quantities, a length of \SI{1}{\metre} and the water density of
+\SI{1000}{\kilo\gram\per\cubic\metre}, the engine derives reference values for length, mass and
+time, and each input is divided by the reference value of its unit before the simulation is built.
+The simulation itself therefore runs with scaled quantities.
+Positions, velocities, density, pressure and the recorded energy are again multiplied by their
+reference values when they are written, so the SPHinXsim results in this report are in SI units and
+directly comparable to those of the SYCL case.
+
+As in the SYCL case, the particles of both bodies are first placed on a lattice inside their shapes.
+In contrast to the SYCL case, the water particles are relaxed before the simulation
+\cite{yu2023level}, whereas the fish particles remain on their lattice.
+Every water particle is first displaced at random by up to a quarter of the particle spacing in each
+direction.
+During 1000 relaxation iterations, the water particles are then moved along the kernel-gradient
+residual of \cref{eq:kernel_gradient_residual}, evaluated without the correction matrix, which drives
+them towards an even distribution.
+The level set used in this relaxation is defined over the entire domain rectangle rather than over
+the water shape, so it keeps the particles within the domain and completes the kernel support of the
+particles at the domain edges \cite[Sec.~4]{yu2023level}.
+Along the fish, the fixed fish particles take this role, and the water particles relax against them.
+The outline of the fish is therefore stepped as in the SYCL case, whereas the water particles fill the
+space along it more evenly (\cref{fig:res_relaxed_sim}).
+After the relaxation, the surface normals of the fish are computed from its shape, and both bodies are
+written to the reload file.
+Since the random displacement is seeded with the system clock, two fresh runs never start from
+identical particles, and the SPHinXsim case in \cref{ch:results} is therefore run ten times.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/res_1to2_sim.pdf}
+  \caption{Initial particles of the SPHinXsim case at $t = 0$ after the relaxation of the water, with
+    the same spacings (ratio 1:2) and drawing as \cref{fig:res_lattice_sycl}.}
+  \label{fig:res_relaxed_sim}
+\end{figure}
+
+The water is a weakly compressible fluid with $\rho_0 = \SI{1000}{\kilo\gram\per\cubic\metre}$ and a
+dynamic viscosity of $\eta = \SI{0.01}{\pascal\second}$.
+The configuration file contains no entry for its sound speed.
+Instead, the engine multiplies the maximum expected flow speed by ten, and since the fish case does
+not set this flow speed, its preset value of \SI{1}{\metre\per\second} yields
+$c_0 = \SI{10}{\metre\per\second}$ (\cref{sec:fluid_equations}).
+The same flow speed also serves as the reference speed $U_{\mathrm{ref}}$ of the advection step in
+\cref{eq:time_steps}.
+The fish is the composite solid from \cref{sec:solid_regions}, with the material values from
+\cref{sec:fish_geometry} and the active strain from \cref{sec:active_strain}.
+With the spacings above, the case starts with 2738 fish particles and 53\,714 fluid particles, the same
+numbers as in the SYCL case (\cref{sec:res_sycl_particles}).
+
+The solver block sets the end time of \SI{1.7}{\second} and an output interval of
+\SI{0.01}{\second}, and it gives the factors 0.6 and 0.25 for the acoustic and advection steps in
+\cref{eq:time_steps}.
+It also selects the open-boundary treatment of \cref{sec:open_boundaries}, sorts the fluid particles
+every 100 advection steps and, as in the SYCL case, evaluates the pressure gradient of the acoustic
+steps without kernel correction.
+In addition to the default output, the fish particles record their material index, velocity and
+surface normal, and the fluid particles their density and pressure.
+The mechanical energy of the water is written every 100 advection steps.
+In zero gravity, it equals the kinetic energy of the water and is the main quantity compared in
+\cref{ch:results}.
+The restart block of the file is described in \cref{sec:restart_sim}.
+%
+% =====================================================================
+\section{Composite solid and active strain as project files}\label{sec:sim_material}%
+% =====================================================================
+The fish body requires three components that the engine lacks.
+These are the composite material of \cref{sec:solid_regions}, the active muscle model of
+\cref{eq:active_stress} and the travelling-wave active strain of \cref{eq:active_wave}.
+In this work, they were implemented for SPHinXsim, following the computing-kernel versions developed
+for the SYCL case (\cref{sec:sycl_port}), and they are kept as project files
+(\cref{sec:sim_framework}).
+For each region, the composite material holds one sub-material, the active muscle and two
+Saint Venant--Kirchhoff solids for the tissue and the bone, and its kernel selects the stress of a
+particle by the material index in the same way as in the SYCL case.
+For the active muscle, both cases use the same kernel code, including the explicit Cholesky
+factorisation.
+
+The material index, however, is assigned differently.
+Instead of evaluating the region rule \cref{eq:fish_regions} in the code, the SPHinXsim case
+describes the regions by shapes.
+In the configuration file, the upper and the lower muscle are listed with index 0 and the bone with
+index 2, each read from a polygon data file; every particle outside these shapes receives
+index 1.
+After the fish particles have been created from the reload file, each particle is tested against
+the listed shapes in turn and receives the index of the first shape that contains it.
+The polygons were generated from \cref{eq:fish_regions} with the outline, muscle thickness, bone
+strip and head length of the SYCL case, so they describe the regions of \cref{fig:fish_geometry}.
+On the lattice points of both particle spacings, \SI{2.5}{\milli\metre} and \SI{1.25}{\milli\metre},
+the shapes give the same index as the rule for every point inside the outline.
+
+The active strain is a separate particle dynamics that evaluates \cref{eq:active_wave} for every
+particle with index 0, using its initial position.
+Its parameters, namely the amplitude, the frequency, the wavelength factor, the time constant
+$\tau$, the centre of the wave, the length of the active region and the thickness of the bone strip
+that separates the two sides of the body, are read from the configuration file rather than fixed in
+the code.
+Through the marked place in the solid dynamics builder, the project adds three operations to the
+first half of every solid sub-step.
+These are the update of the active strain, the numerical damping \cref{eq:solid_damping} and the
+first half of the time integration, in which the stress of each particle is evaluated with the
+composite material (\cref{sec:time_integration}).
+The second half of the sub-step and the coupling with the fluid are provided by the engine.
+%
+% =====================================================================
+\section{Fluid--structure coupling with named relations}\label{sec:sim_fsi}%
+% =====================================================================
+In SPHinXsim, no relation is written for a particular case.
+A shared configuration step of the simulation builder creates the relations from the lists of bodies
+in the configuration file and registers each in the system under a name formed from the
+body name for an inner relation and from the names of the source and target bodies for a contact
+(\cref{sec:sim_framework}).
+For the fish case, this yields the same four relations as in the SYCL case
+(\cref{sec:sphinxsys_structure}): the water inner relation, the fish inner relation, the water--fish
+contact and the fish--water contact.
+Being of the Lagrangian type, the fish inner relation is built once at the start, whereas the other
+three are rebuilt at the configuration hook point of every advection step.
+
+The fluid dynamics builder retrieves these relations by name when it adds the coupling.
+It attaches the water--fish contact to the fluid dynamics that require fish neighbours, such as the
+acoustic half steps, the viscous force and the density summation, in which the fish particles act as
+a moving wall (\cref{sec:fsi}).
+The forces of the water on the fish are computed over the fish--water contact.
+The pressure force on the fish is attached to the second acoustic half step of the fluid and is
+evaluated directly after its interaction part, so it uses the fluid state after the first half
+(\cref{sec:time_integration}).
+In the same way, the viscous force on the fish follows the fluid's viscous force, once per
+advection step.
+Both forces are added only to solid bodies declared as dynamic, so a fixed wall in another case
+receives none.
+
+In this work, the coupling in the fluid builder was set up on these named relations, so that the same
+builder serves any combination of fluid and solid bodies without case-specific code.
+As the first fluid--structure case of the engine, the fish case also exposed an error in the shared
+configuration step.
+The contacts of a solid body were registered for the per-step update only when continuum bodies were
+present, so with water and a fish alone, the fish--water contact was not updated during the run.
+The contacts of every interactive solid body are therefore registered independently of the continuum
+bodies.
+%
+% =====================================================================
+\section{Choice of the open boundaries}\label{sec:sim_boundaries}%
+% =====================================================================
+The open boundaries in the SPHinXsim case (\cref{sec:open_boundaries}) must meet three
+requirements.
+No fluid particles may be removed from inside the water, the density treatment for open boundaries
+requires that no edge of the water is a free surface, and the water must be able to move freely at
+all edges, since the fish swims in open water.
+
+A disposer as in the SYCL case does not meet these requirements.
+The disposer of the engine deletes every fluid particle inside its box, so a box that overlaps the
+water removes the particles of that layer in the first advection step and strongly disturbs the
+pressure at the start of the run.
+In still water, a disposer outside the water is also of little use, since it can only remove
+particles and never lets any enter.
+
+The open-boundary treatment takes the density of every particle outside the buffers from the
+summation \cref{eq:density_reinit}.
+At a free edge, a particle has neighbours on only one side, so this summation yields a density
+that is too low.
+With buffers only at the left and right ends, the particles in the first rows at the top and bottom
+therefore failed the compression check at the start of the run (\cref{sec:restart_sim}).
+Walls at the top and bottom would pass this check, but they would hold the water there and prevent
+its vertical motion, which does not represent a fish swimming in open water.
+
+A bidirectional buffer along each of the four edges meets all three requirements, as shown in
+\cref{fig:domain}b.
+The domain then has neither walls nor free surfaces, and the set-up uses only boundary types that
+the engine already provides, so it is defined entirely in the configuration file.
+%
+% =====================================================================
+\section{Differences to the SYCL case}\label{sec:sim_differences}%
+% =====================================================================
+The SYCL case and the SPHinXsim case describe the same problem using the same models for the water,
+the fish and their coupling, but they differ in several details of the set-up and the numerical
+treatment, which are summarised in \cref{tab:sim_differences}.
+Both cases use the same particle spacings of water and fish, the same Riemann solver, the same
+acoustic steps without kernel correction, the same
+artificial sound speed, reference speed and time-step factors, the same numerical damping of the
+fish, the same classes for the forces of the water on the fish and the same active-strain law.
+
+\begin{table}[htbp]%
+  \centering%
+  \small%
+  \renewcommand{\arraystretch}{1.3}%
+  \caption{Differences between the SYCL case and the SPHinXsim case.}%
+  \label{tab:sim_differences}%
+  \vspace{0.5em}%
+  \begin{tabular}{>{\raggedright\arraybackslash}p{0.19\textwidth}
+                  >{\raggedright\arraybackslash}p{0.32\textwidth}
+                  >{\raggedright\arraybackslash}p{0.32\textwidth}
+                  >{\raggedright\arraybackslash}p{0.06\textwidth}}
+    \hline
+    Aspect & SYCL case & SPHinXsim case & Sec. \\
+    \hline
+    Initial particles & Lattice for both bodies
+      & Fish on the lattice, water with random shift and relaxed
+      & \ref{sec:sim_case} \\[0.6em]
+    Open boundaries & Emitter and inflow buffer at the left end, disposer at the right end,
+      free-stream condition at all edges
+      & Bidirectional buffer at zero pressure along each edge
+      & \ref{sec:open_boundaries} \\[0.6em]
+    Density at the edges & Surface particles set to $\rho_0$
+      & Buffer particles keep the density from the continuity equation, all others take the
+      summation
+      & \ref{sec:density_reinit} \\[0.6em]
+    Material index & Region rule \cref{eq:fish_regions} at the lattice positions
+      & Polygon shapes at the lattice positions
+      & \ref{sec:sim_material} \\[0.6em]
+    Active-strain parameters & Fixed in the code
+      & Read from the configuration file
+      & \ref{sec:sim_material} \\[0.6em]
+    Execution & Device kernels in single precision on a GPU or CPU device
+      & CPU threads in double precision
+      & \ref{sec:sycl_devices},\newline\ref{sec:sim_framework} \\[0.6em]
+    Start-up checks & None
+      & Compression and surface particles in each buffer
+      & \ref{sec:restart_sim} \\[0.6em]
+    \hline
+    Particle shift & Residual \cref{eq:kernel_gradient_residual} with $\mat{B} = \mat{I}$, applied
+      in full
+      & Residual with the correction matrix, scaled by
+      $\min\left(100\,h_{\mathrm{ref}}^{2}|\vec{K}_i|^{2},\ 1\right)$
+      & \ref{sec:transport_velocity} \\[0.6em]
+    Between the acoustic halves & Inflow and free-stream conditions, then the pressure force on
+      the fish
+      & Buffer conditions, with the pressure force on the fish evaluated in the second half step
+      before its update
+      & \ref{sec:time_integration} \\[0.6em]
+    Solid sub-steps & Last sub-step shortened, so the sub-steps add up exactly to $\Delta t$
+      & One or two equal final sub-steps, and the sum differs from $\Delta t$ by the difference
+      between the first and the last evaluated $\Delta t_{\mathrm{s}}$
+      & \ref{sec:time_integration} \\[0.6em]
+    Viscous force on the fish and its surface normals
+      & After the fluid particles are moved, with the old neighbour lists
+      & After the neighbour lists are rebuilt
+      & \ref{sec:time_integration} \\[0.6em]
+    \hline
+  \end{tabular}
+\end{table}
+
+The upper part of the table concerns the set-up of the case, and the lower part concerns the
+numerical treatment during an advection step.
+\Cref{ch:results} names these differences as possible causes wherever the results of the two cases
+differ.

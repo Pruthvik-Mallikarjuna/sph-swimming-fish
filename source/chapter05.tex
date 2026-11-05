@@ -1,0 +1,257 @@
+% ===== source/chapter05.tex =====
+\chapter{Restart}\label{ch:restart}%
+% =====================================================================
+\section{Requirements}\label{sec:restart_requirements}%
+% =====================================================================
+A restart continues a simulation from a state saved to a file by an earlier run.
+A long run can thus be interrupted and resumed without being repeated from the start.
+In this work, a restart is required to reproduce the continuous run.
+The restarted run must begin from the state that the continuous run has at the restart step, and
+from there it must carry out the same operations on the same data, so that the two runs differ at
+most by round-off.
+
+The state of the fish case at a restart step consists of three kinds of quantities, and a restart
+treats each kind differently.
+
+The first kind are the particle variables that the time integration advances and that cannot be
+computed from the positions alone, such as the velocity, mass and compression of the fluid particles,
+and the velocity, deformation gradient and active strain of the fish particles.
+Quantities that carry information from one step into the next are also of this kind.
+The averaged velocity and acceleration of the fish \cref{eq:fsi_average} are formed from two
+consecutive acoustic steps, and the acoustic time step \cref{eq:time_steps} is evaluated from the
+force of each fluid particle in the previous step (\cref{sec:sycl_problems}).
+All these variables have to be written to the restart file and read back, so they must be declared
+as evolving (\cref{sec:sphinxsys_structure}).
+The file also holds the physical time and the current number of particles of each body, which
+changes when particles leave the water.
+Each file is named after the advection step at which it was written, and a run restarted from it
+continues counting the steps from that number.
+
+The second kind are quantities that are defined once in the initial configuration.
+The initial positions of the fish particles are the reference configuration of the
+total-Lagrangian solid (\cref{sec:solid}).
+The fish inner relation and the correction matrix are built from these positions, the strain wave
+\cref{eq:active_wave} is evaluated at them, and the material index of each particle is assigned from
+its initial position through \cref{eq:fish_regions}.
+None of these quantities can be recovered from the deformed fish, so they are either stored with the
+state or rebuilt from initial particles that are identical to those of the continuous run.
+The same holds for the mark that tells which particles belong to the emitter, a body part defined
+by particles (\cref{sec:sphinxsys_structure}).
+The factor $\bar{C}$, the initial average of the density summation that rescales it to one
+(\cref{sec:density_reinit}), is not stored but computed again from the initial particles.
+For the same reason, every computation and check that belongs to the start of a run acts on the
+initial particles, not on the restored ones.
+
+The third kind are quantities that follow from the restored particles and are not stored.
+These are the cell-linked lists and the neighbour lists of the water inner relation and the two
+contacts, the surface particles (\cref{sec:surface_indication}), the density from the summation
+\cref{eq:density_reinit} and the surface normals of the fish, which follow from the rotation part of
+the deformation gradient.
+They are recomputed after the file has been read and before the first time step.
+The neighbour lists are rebuilt first, because the surface indication and the density summation use
+them.
+
+A restart is checked against the requirement stated at the start of this section by comparing a
+continuous run with a run restarted from one of its restart files.
+Both runs record the particle states and the mechanical energy of the water at the same intervals,
+and their differences are evaluated at the restart step and over the subsequent steps.
+An exact comparison needs runs that repeat exactly.
+On one processor core, floating-point operations are always executed in the same order,
+so two continuous runs from the same initial particles yield identical results, and the restarted run
+must agree with the continuous run to within round-off.
+On a \ac{GPU} or on several \ac{CPU} threads, the order of the terms in the parallel summations
+changes from run to run.
+The resulting round-off differences grow over the run, so even two continuous runs drift apart,
+and the restarted run is compared against this spread between repeated continuous runs.
+For the SYCL case, the check on one processor core uses a build without SYCL, which runs in double
+precision.
+The results of both checks are presented in \cref{sec:res_restart}.
+%
+% =====================================================================
+\section{Restart in the SYCL case}\label{sec:restart_sycl}%
+% =====================================================================
+The SYCL case writes and reads its restart files with the restart class of the computing-kernel
+library.
+The restart step is passed to the program as a command-line option when it is started, and the
+value zero, the default, starts a fresh run.
+Every 500 advection steps, the program writes one XML file into its restart folder, named after the
+current step.
+For each body, the file holds the number of particles and the values of all evolving variables of
+every particle, and it also stores the physical time.
+Each value is written with the number of digits that its floating-point type can represent, which,
+for the single precision of the SYCL build (\cref{sec:sycl_devices}), is six.
+The file is written at the end of an advection step, after the fluid particles have been moved and
+the viscous force on the fish and its surface normals have been updated, but before particles are
+injected at the emitter, deleted at the disposer, sorted and given new neighbour lists.
+
+Most stored variables are declared as evolving by the library classes that use them, such as the
+fluid particles' velocity and compression and the fish particles' deformation gradient.
+The density and the pressure are not stored, since they follow from the compression
+\cref{eq:eos}.
+Six further variables are declared in the case files.
+The material model of the muscle (\cref{sec:active_strain}) declares the active strain evolving.
+The dynamics that imposes the active strain registers the initial position of each fish particle as
+a copy of its position at the start and declares it evolving together with the material index.
+The dynamics that averages the motion of the fish declares the averaged velocity and acceleration of
+\cref{eq:fsi_average} evolving, and the main program does the same for the force of the fluid
+particles.
+The mark of the emitter particles is stored in a library variable along with the other 
+particle data.
+
+Every run, fresh or restarted, begins in the same way.
+The particles of both bodies are created on the lattice, the neighbour lists are built, including
+the fish inner relation, and the correction matrix $\mat{B}^0$ of the fish (\cref{sec:solid_discrete}) 
+is computed from the initial positions.
+The factor $\bar{C}$ (\cref{sec:density_reinit}) is then determined from the density summation of
+these initial particles. For a restart, the file is read next.
+Its values overwrite the particle variables, and the number of fluid particles is reset to the
+stored value. The data are then copied to the device (\cref{sec:sycl_ck}), the physical time is set to the stored
+value and the iteration count to the restart step.
+
+The state that is not stored is then rebuilt from the restored particles.
+The cell-linked lists of both bodies are rebuilt, the fluid particles are sorted in memory and
+assigned to the cells again, and the neighbour lists of the water inner relation and of the two
+contacts are rebuilt.
+The sort reproduces the particle order of the continuous run.
+That run sorts the fluid particles every 100 advection steps, and since 500 is a multiple of 100, it
+sorts them in every step at which a restart file is written.
+The correction matrix of the fish is then recomputed from the restored initial positions, the
+surface normals of the fish from the restored deformation gradient, and the density from the
+summation \cref{eq:density_reinit}.
+
+From here on, a fresh and a restarted run carry out the same operations, which are the operations
+that close an advection step in the continuous run (\cref{sec:time_integration}).
+The surface particles are found, the density is reset by summation, the collected displacement of the fluid 
+particles is set to zero, and the particle shift and the viscous force on the fluid are computed.
+The viscous force on the fish is the one exception.
+In a fresh run, it is computed here for the first time.
+After a restart, this force is already contained in the restored prior force of the fish, which is
+a running sum of the forces from the fluid and is stored together with the last value of each
+force.
+Computing it again would use the rebuilt neighbour lists, whereas the continuous run computed it
+with the old ones, so it is computed at this point only in a fresh run.
+%
+% =====================================================================
+\section{Restart in SPHinXsim}\label{sec:restart_sim}%
+% =====================================================================
+In SPHinXsim, the restart is specified in the case configuration file.
+A separate block at the top level of the file gives the interval between restart files, 500
+advection steps for the fish case, and the step from which a run is restored, where zero starts a
+fresh run.
+The builders then insert the reading and writing of the files into the simulation's stage pipelines
+(\cref{sec:sim_framework}).
+The engine uses the restart class of SPHinXsys, so the files have the same structure as in the SYCL
+case (\cref{sec:restart_sycl}), but in the double-precision SPHinXsim build, each value is stored
+with 15 significant digits.
+A file is written at the end of an advection step, after the bidirectional buffers have created and
+deleted particles and before the fluid particles are sorted and their neighbour lists are rebuilt.
+
+The stored variables are again those declared as evolving, and most of them are declared by the
+library classes.
+In the copy of SPHinXsys used by SPHinXsim, the first acoustic half step declares the force of the
+fluid particles itself, and the solid dynamics builder does the same for the force of the fish
+particles, which the solid time step reads.
+The coupling class that averages the motion of the fish declares its averaged velocity and
+acceleration. In the project files, the active-strain dynamics declares the initial position and the material
+index of the fish particles, and the material model of the muscle declares the active strain.
+Two variables for the open boundaries are added: the indicator that marks particles within a
+bidirectional buffer and the surface indicator from the previous step, which the surface indication
+needs for its test against the previous step (\cref{sec:surface_indication}).
+
+The initial particles need more care than in the SYCL case.
+A fresh run generates the particles of both bodies, relaxes the water particles and saves all of
+them once to a reload file, from which the bodies are then built.
+The relaxation starts from randomly shifted positions, and the random numbers are seeded with the
+system clock, so two fresh runs never start from the same particles.
+For a restart, the generation and relaxation are therefore skipped, and the bodies are built from
+the reload file of the run that wrote the restart file.
+The reference quantities of the fish, its inner relation and correction matrix, are then computed
+from the same initial positions as in the fresh run that wrote the restart file.
+
+The start of a run is organised by named hook points of the initialisation pipeline, which are
+executed in a fixed order.
+The cell-linked lists and all relations are built first, including the fish inner relation.
+Next, the surface particles are identified and the correction matrix of the fish is computed, and then
+the density summation is evaluated and the factor $\bar{C}$ is determined from it.
+The start-up checks follow.
+The compression of every fluid particle, divided by $\bar{C}$, must lie between 0.95 and 1.05, and
+each bidirectional buffer must contain surface particles, otherwise the run stops with an error.
+Only then is the restart file read, the physical time set and the step counter set to the restart
+step.
+Two further hook points rebuild the state from the restored particles.
+The first updates the cell-linked lists and the neighbour lists of the water inner relation and the
+two contacts, and the second finds the surface particles again and updates the surface normals of
+the fish.
+The hooks for reading and rebuilding are inserted only when the restore step is non-zero, so a fresh
+run passes these points without doing anything.
+Since the checks and $\bar{C}$ come before the file is read, they always act on the initial
+particles.
+The fish's correction matrix is not recomputed after the restart, as it depends only on the
+initial positions.
+
+The remaining start-up operations are common to fresh and restarted runs.
+The density is reset by summation, the collected displacement of the fluid particles is set to
+zero, and the correction matrix of the fluid particles and the viscous forces on the fluid and on
+the fish are computed.
+Unlike in the SYCL case, the viscous force on the fish is also computed at the start of a restarted
+run, since the continuous run computes it only after the file has been written.
+The fluid particles, however, are not sorted at the start of a restarted run.
+The continuous run sorts them in the step at which the file is written, after writing it, whereas
+the restarted run keeps the file order until its first sort, 100 steps later.
+This changes only the order of the sums over the neighbours, not the neighbours themselves.
+%
+% =====================================================================
+\section{Problems and root causes}\label{sec:restart_problems}%
+% =====================================================================
+A quantity that is missing from the restart file causes no error message, because a variable that is
+not declared evolving is not written.
+The restarted run then continues normally, but its results deviate from those of the continuous
+run in the first steps after the restore.
+The causes were identified through the comparison on one processor core (\cref{sec:restart_requirements}).
+All particle variables from the two runs were compared at the restart step and in subsequent steps;
+the first variable that differed indicated which quantity had not been restored.
+
+The comparison found three such quantities, which were neither stored nor recomputed.
+The averaged velocity and acceleration of the fish \cref{eq:fsi_average} were not evolving, so the
+fluid saw a fish wall at rest in the first acoustic step after the restore.
+The force of the fluid particles was also missing from the file, although the acoustic time step
+reads it before it is recomputed (\cref{sec:sycl_problems}).
+The surface normals of the fish were computed from the deformation gradient only during the time
+loop, so after a restore they still pointed in the directions of the undeformed fish.
+Each of these quantities is therefore either declared evolving or recomputed after reading, as
+described in \cref{sec:restart_sycl,sec:restart_sim}.
+In addition, the SYCL case does not recompute the viscous force on the fish at the start of a
+restarted run.
+
+In the SPHinXsim case, the surface particles caused a similar error.
+They were found at the start of the run from the initial particles and were not updated after the
+file was read.
+Their indicator then described the initial, not the restored, particle positions.
+Some particles at the edge of the water were therefore treated as inner particles, and some inner particles as surface particles.
+Single particles received a large velocity shortly after the restore, and the time step was reduced.
+Since the indicator depends only on the current positions and on its value in the previous step,
+which is stored, the surface particles are found again after reading.
+
+The start-up check of the compression in SPHinXsim stopped valid restarts.
+The check was carried out after the file had been read, so it tested the restored state.
+In the fluid next to the fish, the compression after the density summation falls below the lower bound of 0.95
+during a normal run as well, but the continuous run never tests it after the start.
+The restarted run was therefore stopped for a state that the continuous run accepts.
+Skipping the check for restarted runs would have avoided the stop, but the check is intended for the
+particle distribution at the start to detect overlapping bodies or too-thin layers.
+It therefore runs before the file is read, on the initial particles of every run.
+
+A body part defined by particles, such as the emitter, kept its particles in a list of indices
+built at the start and not written to the restart file.
+After a restore, the list still referred to the initial particles, the emitter treated particles
+outside it as its own, and it injected particles that should not have been created.
+The mark of these particles is therefore a bit in an evolving variable of each particle, so it is
+stored, read and sorted together with the particles.
+
+One difference remains in the SYCL case due to the file format design.
+With six significant digits per value in single precision, the restored initial positions of the fish are
+rounded, and the correction matrix of the fish, which is recomputed from them after reading
+(\cref{sec:restart_sycl}), differs slightly from that of the continuous run.
+In double precision, the effect is at the level of round-off.
+Since it comes from the library's file writer, it was not changed in this work.
+%

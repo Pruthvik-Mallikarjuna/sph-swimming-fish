@@ -1,0 +1,15 @@
+
+R1_g9: wanted 0.25 s -> t = 0.248449 s (WaterBody_0000248448.vtp, 53714 fluid particles, 2738 fish particles)
+  median speed 0.0079 m/s; faster than 0.05 m/s: 964 (1.79 %)
+  distance of these to the nearest fish particle: median 9.3 mm, 99th pct 34.8 mm, farther than 0.1 m: 0
+  largest speed 0.5916 m/s; largest within 0.05 m of the water edges 0.0287 m/s
+
+R1_g9: wanted 0.75 s -> t = 0.745575 s (WaterBody_0000745575.vtp, 53714 fluid particles, 2738 fish particles)
+  median speed 0.0096 m/s; faster than 0.05 m/s: 1626 (3.03 %)
+  distance of these to the nearest fish particle: median 15.8 mm, 99th pct 55.7 mm, farther than 0.1 m: 3
+  largest speed 0.6864 m/s; largest within 0.05 m of the water edges 0.0480 m/s
+
+R1_g9: wanted 1.69 s -> t = 1.693636 s (WaterBody_0001693635.vtp, 53712 fluid particles, 2738 fish particles)
+  median speed 0.0120 m/s; faster than 0.05 m/s: 2672 (4.97 %)
+  distance of these to the nearest fish particle: median 22.5 mm, 99th pct 82.2 mm, farther than 0.1 m: 3
+  largest speed 0.6980 m/s; largest within 0.05 m of the water edges 0.0760 m/s

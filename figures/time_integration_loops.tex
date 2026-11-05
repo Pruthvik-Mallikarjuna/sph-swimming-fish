@@ -1,0 +1,71 @@
+% Time integration loops of the fish simulation (same in both cases).
+% Compile: pdflatex time_integration_loops.tex  -> time_integration_loops.pdf
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage[scaled]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{amsmath,amssymb}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\begin{document}
+\begin{tikzpicture}[
+    font=\small,
+    step/.style={draw, rounded corners=1.5pt, fill=white, minimum height=6.2mm,
+                 text width=#1, align=left, inner sep=3pt},
+    step/.default=84mm,
+    flow/.style={-{Stealth[length=2mm]}, semithick},
+    back/.style={-{Stealth[length=2mm]}, semithick, black!60},
+    frame/.style={draw, rounded corners=4pt, inner xsep=5pt, inner ysep=4pt},
+    tag/.style={font=\footnotesize\bfseries, inner sep=1pt},
+    note/.style={font=\footnotesize, align=left, text=black!70, inner sep=1pt}]
+
+  % ---------------- acoustic step ----------------
+  \node[step] (a1) {Fluid first half: $\rho$ and $\delta\vec r$ by $\tfrac12\Delta t$, pressure force, $\vec v$ by $\Delta t$};
+  \node[step, below=2.5mm of a1] (a2) {Inflow buffer and free-stream velocity conditions};
+  \node[step, below=2.5mm of a2] (a3) {Pressure force on the fish};
+  \node[step, below=2.5mm of a3] (a4) {Fluid second half: $\delta\vec r$ and $\rho$ by $\tfrac12\Delta t$};
+  \node[step, below=2.5mm of a4] (a5) {Store the fish positions};
+
+  % ---------------- solid sub-step ----------------
+  \node[step=72mm, below=10mm of a5.south west, anchor=north west, xshift=6mm] (s1) {Active strain $\mathbb{E}^{\mathrm a}$ at the current time};
+  \node[step=72mm, below=2.5mm of s1] (s2) {Numerical damping force};
+  \node[step=72mm, below=2.5mm of s2] (s3) {Solid first half: $\vec r$, $\mathbf F$ by $\tfrac12\Delta t_{\mathrm s}$, stress, $\vec v$ by $\Delta t_{\mathrm s}$};
+  \node[step=72mm, below=2.5mm of s3] (s4) {Solid second half: $\vec r$, $\mathbf F$ by $\tfrac12\Delta t_{\mathrm s}$};
+  \node[tag, above=1.5mm of s1.north west, anchor=south west] (ts) {Solid sub-step $\Delta t_{\mathrm s}$};
+  \node[frame, fit=(ts)(s1)(s4)] (fs) {};
+
+  \node[step, below=6mm of fs.south, anchor=north] (a6) {Averaged fish velocity $\tilde{\vec v}$ and acceleration};
+  \node[tag, above=1.5mm of a1.north west, anchor=south west] (ta) {Acoustic step $\Delta t$};
+  \coordinate (pa) at ($(fs.east)+(8mm,0)$);
+  \node[frame, fit=(ta)(a1)(a6)(fs)(pa)] (fa) {};
+
+  % ---------------- advection step ----------------
+  \node[step, anchor=north west] (d1) at ($(fa.south -| a1.west)+(0,-6mm)$) {Move the fluid particles: $\vec r \leftarrow \vec r + \delta\vec r$};
+  \node[step, below=2.5mm of d1] (d2) {Inject at the emitter, delete in the disposer, sort the particles};
+  \node[step, below=2.5mm of d2] (d3) {Rebuild the cell lists and the fluid neighbour lists};
+  \node[step, below=2.5mm of d3] (d4) {Surface particles, density reset, $\delta\vec r \leftarrow \vec 0$};
+  \node[step, below=2.5mm of d4] (d5) {Correction matrix, particle shift, viscous forces, fish normals};
+  \node[tag, above=1.5mm of fa.north west, anchor=south west] (td) {Advection step $\Delta t_{\mathrm{ad}}$};
+  \coordinate (pd) at ($(fa.east)+(8mm,0)$);
+  \node[frame, fit=(td)(fa)(d5)(pd)] (fd) {};
+
+  % ---------------- forward arrows ----------------
+  \foreach \u/\v in {a1/a2,a2/a3,a3/a4,a4/a5,s1/s2,s2/s3,s3/s4,d1/d2,d2/d3,d3/d4,d4/d5}
+    \draw[flow] (\u) -- (\v);
+  \draw[flow] (a5.south -| s1.north) -- (s1.north);
+  \draw[flow] (s4.south) -- (s4.south |- a6.north);
+  \draw[flow] (a6.south) -- (a6.south |- d1.north);
+
+  % ---------------- loop-back arrows (labels run along the line) ----------------
+  \coordinate (xs) at ($(fs.east)+(2.5mm,0)$);
+  \draw[back] (s4.east) -- (s4.east -| xs)
+     -- node[sloped, below, note, align=center] {until $\Delta t$ is filled} (s1.east -| xs) -- (s1.east);
+
+  \coordinate (xa) at ($(fa.east)+(2.5mm,0)$);
+  \draw[back] (a6.east) -- (a6.east -| xa)
+     -- node[sloped, below, note, align=center] {until $\Delta t_{\mathrm{ad}}$ is filled} (a1.east -| xa) -- (a1.east);
+
+  \coordinate (xd) at ($(fd.east)+(2.5mm,0)$);
+  \draw[back] (d5.east) -- (d5.east -| xd)
+     -- node[sloped, below, note, align=center] {until the end time} ($(fd.north -| xd)+(0,2mm)$)
+     -- ($(fd.north -| a1.north)+(0,2mm)$) -- (ta.north -| a1.north);
+\end{tikzpicture}
+\end{document}

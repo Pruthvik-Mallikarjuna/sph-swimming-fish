@@ -1,0 +1,37 @@
+A: /home/pruthvik/thesis_runs/R3b_h1/restart/Restart_0000000500.xml
+B: /home/pruthvik/thesis_runs/R3b_h2/restart/Restart_0000000500.xml
+byte-identical: True
+[WaterBody] particles A 53714  B 53714
+  OriginalIDs only in A: 0, only in B: 0, duplicated IDs A/B: 0/0
+  variable                                  max|A-B|        max|A|       ratio
+  ParticleGroups                        0.000000e+00  1.000000e+00   0.000e+00
+  PreviousSurfaceIndicator              0.000000e+00  1.000000e+00   0.000e+00
+  VolumetricMeasure                     0.000000e+00  7.091551e-06   0.000e+00
+  Mass                                  0.000000e+00  6.250000e-03   0.000e+00
+  Compression                           0.000000e+00  1.039505e+00   0.000e+00
+  CompressionRate                       0.000000e+00  5.124852e+02   0.000e+00
+  VolumetricMeasureRef                  0.000000e+00  6.250000e-06   0.000e+00
+  Position                              0.000000e+00  7.987587e-01   0.000e+00
+  ForcePrior                            0.000000e+00  2.593815e-02   0.000e+00
+  PreviousGravityForceCK                0.000000e+00  0.000000e+00         nan
+  Velocity                              0.000000e+00  6.797358e-01   0.000e+00
+  PreviousViscousForce                  0.000000e+00  2.593815e-02   0.000e+00
+  Force                                 0.000000e+00  3.000236e+00   0.000e+00
+[FishBody] particles A 2738  B 2738
+  OriginalIDs only in A: 0, only in B: 0, duplicated IDs A/B: 0/0
+  variable                                  max|A-B|        max|A|       ratio
+  ParticleGroups                        0.000000e+00  0.000000e+00         nan
+  MaterialID                            0.000000e+00  2.000000e+00   0.000e+00
+  VolumetricMeasure                     0.000000e+00  1.562500e-06   0.000e+00
+  Position                              0.000000e+00  4.340272e-01   0.000e+00
+  AverageVelocity                       0.000000e+00  3.404127e-01   0.000e+00
+  AverageAcceleration                   0.000000e+00  2.752957e+03   0.000e+00
+  InitialPosition                       0.000000e+00  4.368750e-01   0.000e+00
+  Velocity                              0.000000e+00  5.692503e-01   0.000e+00
+  ForcePrior                            0.000000e+00  4.258994e+00   0.000e+00
+  PreviousNumericalDampingForce         0.000000e+00  1.509214e+00   0.000e+00
+  PreviousViscousForceFromFluid         0.000000e+00  6.533012e-04   0.000e+00
+  PreviousPressureForceFromFluid        0.000000e+00  4.526646e+00   0.000e+00
+  ActiveStrain                          0.000000e+00  9.401195e-02   0.000e+00
+  DeformationGradient                   0.000000e+00  1.050214e+00   0.000e+00
+  DeformationRate                       0.000000e+00  1.909906e+02   0.000e+00

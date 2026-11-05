@@ -1,0 +1,45 @@
+plain end displacement, mean over ten runs: 17.88 mm
+
+S2_r5: plain end dx = 17.26 mm (mean 17.88, distance 0.62 mm)
+  t = 0.910 s  E_cont = 0.242236211  E_rs = 0.242236211  rel = 0.00e+00
+  t = 1.001 s  E_cont = 0.223672693  E_rs = 0.223287515  rel = 1.72e-03
+  t = 1.091 s  E_cont = 0.222845072  E_rs = 0.197015473  rel = 1.16e-01
+  t = 1.363 s  E_cont = 0.216085938  E_rs = 0.210666563  rel = 2.51e-02
+  t = 1.634 s  E_cont = 0.246015883  E_rs = 0.237288805  rel = 3.55e-02
+  first output with rel > 1e-2: 1.09109
+
+S2_r7: plain end dx = 14.90 mm (mean 17.88, distance 2.98 mm)
+  t = 0.914 s  E_cont = 0.175227889  E_rs = 0.175227889  rel = 0.00e+00
+  t = 1.004 s  E_cont = 0.175921860  E_rs = 0.175921860  rel = 0.00e+00
+  t = 1.094 s  E_cont = 0.169563803  E_rs = 0.169563463  rel = 2.01e-06
+  t = 1.185 s  E_cont = 0.203134955  E_rs = 0.218380208  rel = 7.50e-02
+  t = 1.276 s  E_cont = 0.217141327  E_rs = 0.202643215  rel = 6.68e-02
+  t = 1.366 s  E_cont = 0.226799739  E_rs = 0.177044175  rel = 2.19e-01
+  t = 1.457 s  E_cont = 0.220272092  E_rs = 0.228581886  rel = 3.77e-02
+  t = 1.637 s  E_cont = 0.219461876  E_rs = 0.182384633  rel = 1.69e-01
+  first output with rel > 1e-2: 1.18523
+
+S2_r8: plain end dx = 16.64 mm (mean 17.88, distance 1.24 mm)
+  t = 0.910 s  E_cont = 0.228596374  E_rs = 0.228596374  rel = 0.00e+00
+  t = 1.001 s  E_cont = 0.204135524  E_rs = 0.204135524  rel = 0.00e+00
+  t = 1.092 s  E_cont = 0.228078943  E_rs = 0.228078861  rel = 3.60e-07
+  t = 1.182 s  E_cont = 0.194195170  E_rs = 0.192918944  rel = 6.57e-03
+  t = 1.273 s  E_cont = 0.202836308  E_rs = 0.207287227  rel = 2.19e-02
+  t = 1.454 s  E_cont = 0.204987579  E_rs = 0.213167990  rel = 3.99e-02
+  t = 1.545 s  E_cont = 0.207537240  E_rs = 0.241712384  rel = 1.65e-01
+  t = 1.634 s  E_cont = 0.229328998  E_rs = 0.241819136  rel = 5.45e-02
+  first output with rel > 1e-2: 1.2734
+
+S2_r10: plain end dx = 19.42 mm (mean 17.88, distance 1.54 mm)
+  t = 0.912 s  E_cont = 0.201034077  E_rs = 0.201034077  rel = 0.00e+00
+  t = 1.003 s  E_cont = 0.193178243  E_rs = 0.193178243  rel = 0.00e+00
+  t = 1.093 s  E_cont = 0.201244428  E_rs = 0.201243166  rel = 6.27e-06
+  t = 1.183 s  E_cont = 0.225249420  E_rs = 0.224987865  rel = 1.16e-03
+  t = 1.274 s  E_cont = 0.202363763  E_rs = 0.205865781  rel = 1.73e-02
+  t = 1.364 s  E_cont = 0.221503795  E_rs = 0.189749125  rel = 1.43e-01
+  t = 1.455 s  E_cont = 0.197490377  E_rs = 0.196003709  rel = 7.53e-03
+  t = 1.545 s  E_cont = 0.265820572  E_rs = 0.202438454  rel = 2.38e-01
+  t = 1.636 s  E_cont = 0.201099488  E_rs = 0.240130978  rel = 1.94e-01
+  first output with rel > 1e-2: 1.27376
+
+written: figures/candidates/sim12_candidates.pdf

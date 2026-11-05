@@ -1,0 +1,1122 @@
+% ===== source/chapter06.tex =====
+\chapter{Results and verification}\label{ch:results}%
+% =====================================================================
+\section{Simulation set-up}\label{sec:res_setup}%
+% =====================================================================
+This chapter presents the results of runs on the code state described in the previous chapters.
+For the SYCL case, this is SPHinXsys commit \texttt{1612330e4}; for the SPHinXsim case,
+SPHinXsim-Projects commit \texttt{3f08ed3b}, which contains the engine at commit \texttt{f16f881c}.
+The build settings and the exact commands are given in \cref{app:setup}.
+
+All runs were carried out on a single computer with 16~GB of main memory, an Intel Core i7-14650HX
+processor (16~cores, 24~hardware threads) and an NVIDIA GeForce RTX~4060 Laptop \ac{GPU} with 8~GB
+of memory, running Ubuntu~24.04.
+The SYCL case was compiled once using the Intel oneAPI DPC++ compiler 2025.2.2 in release mode, with
+device code for both the \ac{GPU} and the \ac{CPU}.
+As in every SYCL build, it runs in single precision (\cref{sec:sycl_devices}).
+On the \ac{GPU} it uses the CUDA backend, and on the \ac{CPU} the OpenCL runtime.
+In the following, ``GPU'' and ``CPU'' denote these two devices of the same executable.
+A second build of the same case without SYCL, compiled with GCC in double precision, runs the computing
+kernels on the host processor and is used only for the repeatability and restart checks in
+\cref{sec:res_restart}.
+The SPHinXsim case was compiled with GCC 13.3.0 in release mode and runs in double
+precision on the \ac{CPU} threads (\cref{sec:sim_framework}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Runs of the SYCL case and the SPHinXsim case.}\label{tab:res_runs}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.4cm}|>{\raggedright\arraybackslash}p{2.2cm}%
+                  |>{\raggedright\arraybackslash}p{4.2cm}|>{\raggedright\arraybackslash}p{3.6cm}|}
+    \hline
+    \textbf{Build and device} & \textbf{Precision} & \textbf{Runs} & \textbf{Used in} \\ \hline
+    SYCL, \acs{GPU} & single & 10 continuous\newline 10 restarts from step 1000
+      & \cref{sec:res_sycl,sec:res_restart,sec:res_variability} \\[0.6em] \hline
+    SYCL, \acs{CPU} & single & 10 continuous\newline 10 restarts from step 1000
+      & \cref{sec:res_sycl,sec:res_restart,sec:res_variability} \\[0.6em] \hline
+    Without SYCL, one \acs{CPU} core & double & 2 continuous\newline 1 restart from step 1000
+      & \cref{sec:res_restart} \\[0.6em] \hline
+    SPHinXsim, \acs{CPU} threads & double & 10 continuous\newline 10 restarts from step 1000
+      & \cref{sec:res_sim,sec:res_restart,sec:res_variability,sec:res_visual} \\[0.6em] \hline
+    SPHinXsim, one \acs{CPU} core & double & 1 continuous\newline 1 restart from step 1000
+      & \cref{sec:res_restart,sec:res_sim_time} \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+The first start of a new executable on a device compiles part of the device code at run time.
+One preliminary run per device was therefore carried out and discarded, so the measured times contain
+no compilation.
+Ten continuous runs to $t = 1.7$~s were then made on each device, alternating between \ac{GPU} and
+\ac{CPU}, with a two-minute pause between runs, on mains power and without other load.
+In addition, each continuous run was restarted once from its restart file at step~1000
+($t \approx 0.91$~s) and continued to the same end time.
+For the build without SYCL, the process was bound to one processor core, so that all operations run in
+a fixed order. Two continuous runs and one restart from step~1000 were made with this build.
+The SPHinXsim case was run in the same way, with ten continuous runs on \ac{CPU} threads, each
+with one restart from step~1000, and one continuous run with its restart on one processor core.
+Since every fresh run relaxes the water anew from a random start (\cref{sec:sim_case}), the ten
+continuous runs also differ in their initial particles, whereas a restart reads the particles of its
+continuous run.
+
+Each run records the mechanical energy of the water at the start and every 100 advection steps.
+Since gravity is zero in this case, the mechanical energy equals the kinetic energy of the water,
+expressed per unit depth in J/m.
+The particle states are written every 0.01~s.
+From them, the number of fluid particles and the fish centroid are obtained, the latter as the mean
+position of the fish particles, which have equal volumes on the lattice.
+The restart files, written every 500 advection steps, contain the velocities of all particles and give
+the largest flow speed.
+The SPHinXsim case writes the same quantities at the same intervals.
+Wall time and acoustic-step time of the SYCL case are measured by the program as described in
+\cref{sec:sycl_devices}.
+For the SPHinXsim case, the run time is the time reported by the test framework for the entire run,
+including the set-up, the relaxation of the particles and the output.
+
+Runs on the \ac{GPU} or on several \ac{CPU} threads do not repeat exactly, because the order of the
+terms in the parallel sums changes from run to run (\cref{ch:restart}).
+The figures in this chapter therefore show one run per device and one run of the SPHinXsim case,
+each chosen from the runs whose forward displacement of the fish is closest to the mean across their ten runs.
+The spread over all runs is given in \cref{sec:res_variability}.
+The forward displacement is used because it is the main result of the case and varies most between runs.
+%
+% =====================================================================
+\section{SYCL case on GPU and CPU}\label{sec:res_sycl}%
+% =====================================================================
+The SYCL case has a single source code and a single executable for both kinds of processors.
+If a \ac{GPU} is available, the case runs on it and gives its results faster.
+Without a \ac{GPU}, the same code runs more slowly on the \ac{CPU}.
+For this to be useful, both devices must produce the same physical results, aside from the small
+differences that occur between two runs on the same device (\ac{GPU} or \ac{CPU}).
+The runs in \cref{tab:res_runs} were evaluated for the mechanical energy of the water, the
+motion of the fish, the number of particles and the flow speed, and the results of the two devices
+are compared in this section.
+The run times of both devices are compared at its end.
+All runs on both devices, continuous and restarted, reached the end time $t = 1.7$~s without
+interruption.
+
+% ---------------------------------------------------------------------
+\subsection{Mechanical energy of the water}\label{sec:res_sycl_energy}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_energy} shows the mechanical energy of the water for the two runs selected in
+\cref{sec:res_setup}, one per device, together with their restarts, which are discussed in
+\cref{sec:res_restart}.
+The dotted vertical line in the figure marks the restart step.
+In this two-dimensional case, the particle masses are masses per unit depth, so the energy is given
+in joules per metre of depth.
+The water is at rest at the start, and its energy is zero.
+The active strain shortens the muscle on the two sides of the fish alternately, so the body bends
+and pushes against the surrounding water, setting it into motion.
+The energy of the water therefore rises to about 0.15~J/m by the first output at
+$t \approx 0.09$~s.
+For the rest of the run, it varies between about 0.1 and 0.3~J/m.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sycl_restart.pdf}
+  \caption{Mechanical energy of the water on the GPU (top) and the CPU (bottom): one continuous run
+    per device and its restart from step~1000. Gravity is zero, so this is the kinetic energy of the water.}
+  \label{fig:res_energy}
+\end{figure}
+
+The energy is written every 100 advection steps.
+An advection step takes about 0.9~ms of simulated time in this case, so consecutive values lie about
+0.09~s apart, and the curves contain fewer than three values per period of the active strain, which
+is 0.25~s (\cref{sec:active_strain}).
+This period is the duration of one tail beat, one full side-to-side cycle of the tail.
+The variation from one value to the next, therefore, reflects the state of the water at the sampled
+instants and does not resolve the changes within a single tail beat.
+
+Over the ten continuous runs per device, the largest energy of a run lies between 0.238 and
+0.307~J/m on the \ac{GPU} and between 0.247 and 0.305~J/m on the \ac{CPU}.
+After $t = 0.5$~s, when the initial rise is over, the energy of a run has a mean value between
+0.199 and 0.225~J/m on the \ac{GPU} and between 0.201 and 0.218~J/m on the \ac{CPU}.
+Averaged over the ten runs, this mean energy is 0.213~J/m on the \ac{GPU} and 0.210~J/m on the
+\ac{CPU}.
+The two devices differ by about 1.5\,\%, much less than the runs of one device differ from each
+other.
+
+% ---------------------------------------------------------------------
+\subsection{Motion of the fish}\label{sec:res_sycl_motion}%
+% ---------------------------------------------------------------------
+The motion of the fish is described by its centroid, the mean position of the fish particles 
+(\cref{sec:res_setup}), shown for the same two runs in \cref{fig:res_centroid}.
+In the first 0.35~s, the centroid stays within about 0.5~mm of its initial position in the forward
+direction, while the body starts to bend and the lateral oscillation builds up.
+After that, the centroid moves steadily in the positive $x$ direction, so the fish swims head first,
+and its lateral position in the $y$ direction oscillates with the period of the active strain.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sycl_centroid.pdf}
+  \caption{Displacement of the fish centroid in the SYCL case on the GPU and the CPU, for the same
+    runs as in \cref{fig:res_energy}: forward direction $x$ (top) and lateral direction $y$
+    (bottom).}
+  \label{fig:res_centroid}
+\end{figure}
+
+To remove the oscillation within one tail beat, the displacement is evaluated from the centroid averaged
+over one period of the active strain at the start and at the end of each run.
+The fish moved forward in all twenty continuous runs.
+Averaged over the ten runs of each device, the forward displacement after 1.7~s is 20.5~mm on the
+\ac{GPU} and 20.1~mm on the \ac{CPU}, about one tenth of the body length of 0.2~m.
+The single runs, however, vary widely, between 13.1 and 30.8~mm on the \ac{GPU} and between 2.8
+and 35.7~mm on the \ac{CPU}.
+All runs of a single device start with identical particles but do not repeat exactly, since the
+order of the parallel sums varies from run to run (\cref{sec:res_setup}).
+These differences start at the level of round-off, but the flow around the undulating body of the
+fish amplifies them until they reach the size of the differences between runs, as the restarted runs
+in \cref{sec:res_restart} show directly.
+The position of the fish after 1.7~s is therefore not a fixed value of the case but varies from run
+to run, and only its mean over several runs can be compared between devices.
+For the forward displacement, the two means differ by 0.4~mm, which is small against the spread of
+the single runs.
+
+Averaged in the same way, the lateral displacement after 1.7~s is $-0.35$~mm on the \ac{GPU} and
+$-0.18$~mm on the \ac{CPU}, again as the mean over ten runs.
+The single runs range from $-2.5$ to $+1.2$~mm on the \ac{GPU} and from $-2.4$ to $+1.0$~mm on
+the \ac{CPU}.
+On both devices, some runs end above the initial lateral position of the centroid and some below.
+Seven of ten runs on the \ac{GPU} and four of ten on the \ac{CPU} end below it.
+Since the means are small against this spread, the fish shows no consistent lateral drift on either
+device.
+The opposite drift of the two runs in \cref{fig:res_centroid} is part of the same run-to-run
+variation as the spread of the forward displacement.
+In the last period of each run, the lateral oscillation has an amplitude between 0.60 and 0.92~mm
+on the \ac{GPU} and between 0.64 and 0.99~mm on the \ac{CPU}, with a mean of 0.79 and 0.80~mm,
+respectively.
+
+% ---------------------------------------------------------------------
+\subsection{Particles and flow speed}\label{sec:res_sycl_particles}%
+% ---------------------------------------------------------------------
+The fish keeps its 2738 particles throughout, and the water starts with 53\,714 particles in all
+runs.
+Since the water is still, the emitter adds no particles (\cref{sec:open_boundaries}), and the runs
+confirm this, as the number of fluid particles never increases.
+Particles that move past the right end of the water into the disposer are deleted, between one and
+seven per run on the \ac{GPU} (3.9 on average) and between two and fifteen on the \ac{CPU} (6.0 on
+average), out of 53\,714.
+The origin of the deleted particles was traced in two \ac{GPU} runs, the run of
+\cref{fig:res_energy,fig:res_centroid} and one further run, with two and four deleted particles.
+All six particles started in the outermost particle column at the right end of the water, at
+$x = 0.7988$~m and at mid-height, about 0.36~m ahead of the head of the fish.
+They moved by only a few millimetres during the run and crossed the right end between
+$t \approx 1.1$ and 1.6~s.
+In these runs, the deleted particles are particles at the open right edge that drift slightly past it, 
+and none of them comes from the surroundings of the fish.
+
+The largest flow speed is taken from the restart files of steps 500, 1000 and 1500, which contain
+the velocities of all particles.
+In all but one of these files on both devices, the largest particle speed lies between 0.42 and 0.93~m/s.
+With a sound speed of 10~m/s (\cref{sec:fluid_equations}), the Mach number thus remains below 0.1,
+as required by the weakly compressible model.
+The one exception is the file at step~500 of one \ac{GPU} run, in which four of the 53\,714 fluid
+particles are moving faster than 1~m/s, the fastest at 1.70~m/s.
+These are four of about $3.2 \times 10^{6}$ particle speeds in the files of both devices.
+
+% ---------------------------------------------------------------------
+\subsection{Run time}\label{sec:res_sycl_time}%
+% ---------------------------------------------------------------------
+\Cref{tab:res_times} lists the run times of the ten continuous runs per device.
+The total wall time and the time spent in the acoustic steps are measured by the program as described
+in \cref{sec:sycl_devices}.
+The ratio in the last row is computed from the mean times, and its brackets give bounds over all
+runs: the smallest \ac{CPU} time divided by the largest \ac{GPU} time and the largest
+\ac{CPU} time divided by the smallest \ac{GPU} time.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Run times of the SYCL case over ten continuous runs per device: mean, with the smallest
+    and largest values in brackets.}
+  \label{tab:res_times}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.6cm}|>{\raggedright\arraybackslash}p{4.2cm}%
+                  |>{\raggedright\arraybackslash}p{4.2cm}|}
+    \hline
+    & \textbf{Total wall time [s]} & \textbf{Acoustic steps [s]} \\ \hline
+    \acs{GPU} & 41.40 (41.08 to 41.59) & 38.11 (37.83 to 38.29) \\[0.6em] \hline
+    \acs{CPU} & 271.39 (236.62 to 317.04) & 214.70 (207.39 to 220.30) \\[0.6em] \hline
+    Ratio \acs{CPU}/\acs{GPU} & 6.6 (5.7 to 7.7) & 5.6 (5.4 to 5.8) \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+On the \ac{GPU}, the ten runs took between 41.08 and 41.59~s, and the acoustic steps took between
+37.83 and 38.29~s.
+On the \ac{CPU}, the acoustic steps are also stable, ranging from 207.4 to 220.3~s, but the total wall
+time falls into two groups.
+Six runs took between 236.6 and 248.3~s and four between 311.9 and 317.0~s.
+The additional time of about 70~s lies almost entirely outside the acoustic steps.
+In these runs, the process had a lower average processor load, about 1580\,\% against about
+1880\,\% in the faster runs, but the cause was not identified, and it does not change the results.
+On average, the \ac{GPU} completes the acoustic steps 5.6 times and the timed part of the run, as
+measured by total wall time, 6.6 times faster than the \ac{CPU}.
+
+In summary, the same SYCL case executable completes on both devices.
+The energy of the water, the forward motion of the fish and its lateral oscillation agree between the
+devices within the spread of the runs on one device, and the flow stays in the weakly compressible
+range on both.
+The \ac{GPU} delivers these results five to eight times faster than the \ac{CPU}.
+%
+\section{SPHinXsim compared with the SYCL case}\label{sec:res_sim}%
+% =====================================================================
+The SPHinXsim case describes the same fish in the same domain, with the same particle spacings and
+models as the SYCL case, but it is built from a configuration file, runs in double precision on the
+\ac{CPU} and differs in the details collected in \cref{tab:sim_differences}.
+The SPHinXsim runs of \cref{tab:res_runs} are evaluated in the same way as the SYCL runs in
+\cref{sec:res_sycl} and compared with them.
+Since single runs differ from each other in both cases, the comparison is made between the means and
+the ranges of ten runs.
+All SPHinXsim runs, continuous and restarted, reached the end time $t = 1.7$~s.
+In the figure legends, this case is labelled 1:2, after the ratio of the fish spacing of 1.25~mm to
+the water spacing of 2.5~mm (\cref{sec:sim_case}).
+
+% ---------------------------------------------------------------------
+\subsection{Mechanical energy of the water}\label{sec:res_sim_energy}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_sim_energy} shows the mechanical energy of the water for the selected SPHinXsim run and
+its restart, which is discussed in \cref{sec:res_restart_sim}.
+The course of the energy is the same as in the SYCL case.
+It rises from zero as the body starts to bend, then varies from one output to the next, with
+values between about 0.1 and 0.3~J/m.
+In the selected run, the energy reaches 0.09~J/m at the first output at $t \approx 0.09$~s, which is
+lower than the value of about 0.15~J/m in the SYCL case at the same time.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim12_restart_energy.pdf}
+  \caption{Mechanical energy of the water in the SPHinXsim case: selected continuous run and its
+    restart from step~1000.}
+  \label{fig:res_sim_energy}
+\end{figure}
+
+Over the ten continuous runs, the largest energy of a run lies between 0.229 and 0.278~J/m, and the
+mean energy after $t = 0.5$~s is between 0.189 and 0.216~J/m.
+Averaged over the ten runs, this mean energy is 0.202~J/m, about 5\,\% below the 0.213~J/m of the
+\ac{GPU} and 4\,\% below the 0.210~J/m of the \ac{CPU} runs of the SYCL case.
+The ranges of the single runs overlap, so the fish sets the water in motion to almost the same extent
+in both cases, with slightly less energy in the SPHinXsim case.
+
+% ---------------------------------------------------------------------
+\subsection{Motion of the fish}\label{sec:res_sim_motion}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_sim_centroid} shows the centroid of the fish for the selected run.
+Its lateral motion is the same as in the SYCL case.
+The centroid oscillates in the $y$ direction with the period of the active strain, and in the last
+period of each run, the amplitude lies between 0.71 and 1.08~mm, with a mean of 0.82~mm over the ten
+runs, compared with 0.79 and 0.80~mm on the \ac{GPU} and the \ac{CPU}.
+The lateral displacement after 1.7~s is 0.10~mm as the mean over ten runs, with single runs between
+$-2.5$ and $+2.1$~mm and four of ten runs ending below the initial position, so there is no
+consistent lateral drift, as in the SYCL case.
+Since the lateral motion arises from the body's bending, its agreement indicates that the fish
+bends in the same way in both cases.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim12_centroid.pdf}
+  \caption{Displacement of the fish centroid in the selected run of the SPHinXsim case: forward
+    direction $x$ (top) and lateral direction $y$ (bottom).}
+  \label{fig:res_sim_centroid}
+\end{figure}
+
+In the forward direction, the fish moves forward in all ten runs, as in the SYCL case, but its motion
+differs in two respects.
+At the start, the centroid first moves backwards by 1.3~mm, as the mean over ten runs at
+$t = 0.25$~s, compared with 0.5 and 0.6~mm on the \ac{GPU} and the \ac{CPU} in the SYCL case.
+At $t = 0.25$~s, all ten SPHinXsim runs lie behind their initial position, between $-1.7$ and
+$-0.8$~mm.
+The forward motion also begins later, and the mean over the ten runs passes the initial position
+only between $t = 0.5$ and 0.75~s, whereas it does so before $t = 0.5$~s in the SYCL case.
+After 1.7~s, the forward displacement, evaluated as in \cref{sec:res_sycl_motion}, is 15.7~mm, the
+mean over ten runs, compared with 20.5~mm on the \ac{GPU} and 20.1~mm on the \ac{CPU}.
+The single runs range from 3.6 to 25.1~mm, within the range of the \ac{CPU} runs, whereas the
+shortest \ac{GPU} run covered 13.1~mm.
+With a standard deviation of 6.7~mm over the ten runs, against 6.1 and 8.8~mm on the \ac{GPU} and
+the \ac{CPU}, the difference of the means is only 1.3 to 1.7 times the standard error of the
+difference, so ten runs per case are not enough to show a real difference in the forward
+displacement.
+The fish of the SPHinXsim case therefore shows the same behaviour as in the SYCL case within the
+run-to-run spread, with a mean forward displacement that is 22 to 23\,\% smaller.
+Each of the differences in \cref{tab:sim_differences}, such as the relaxed water at the start,
+the open boundaries and the particle shift, may contribute to this.
+The runs differ in all of them at once, so their individual effects cannot be told apart.
+
+% ---------------------------------------------------------------------
+\subsection{Particles and flow speed}\label{sec:res_sim_particles}%
+% ---------------------------------------------------------------------
+The fish keeps its 2738 particles in all runs, and the water starts with 53\,714 particles, the same
+numbers as in the SYCL case.
+Unlike the SYCL case, where particles leave only through the disposer at the right end, the
+bidirectional buffers in the SPHinXsim case span all four edges of the water and both remove
+particles leaving the water and add particles where water flows in (\cref{sec:open_boundaries}).
+At the end of the ten runs, the water has between 251 and 313 particles fewer than at the start
+(283 on average).
+This is the net result of the removal and addition of particles.
+In the selected run, which has the largest net loss of the ten runs, 367 of the initial particles
+left the water: 169 through the bottom edge, 129 through the top edge, 53 through the left edge and
+16 through the right edge.
+The water lost 313 particles in total, so at least 54 particles were added.
+The first particles left the water between $t = 0.032$ and 0.042~s, through the bottom and top edges.
+Since particles left through all four edges, which only the bidirectional buffers allow, the larger
+exchange of particles follows from the different open boundaries.
+The net loss amounts to only about 0.5\,\% of the fluid particles.
+
+In the restart files from steps 500, 1000 and 1500 across all ten runs, the largest particle speed
+ranges from 0.57 to 0.92~m/s.
+No particle is faster than 1~m/s, so the Mach number remains below 0.1 throughout, which, in the
+SYCL case, held with the exception of four particles in one file.
+
+% ---------------------------------------------------------------------
+\subsection{Run time}\label{sec:res_sim_time}%
+% ---------------------------------------------------------------------
+The ten continuous runs of the SPHinXsim case took 183.3~s on average, between 182.7 and 184.0~s,
+and the restarted runs about 84~s.
+On one processor core, the continuous run took 1378~s, 7.5 times longer than on all threads.
+These times are not compared with those of \cref{tab:res_times}.
+They include the set-up and the relaxation of the particles, which the times of the SYCL case
+exclude, and they are obtained in double precision rather than single precision.
+
+In summary, the SPHinXsim case shows the same behaviour as the SYCL case.
+The lateral oscillation of the fish has the same amplitude, the fish swims forward in every run, and
+the energy of the water lies in the same range.
+Its forward displacement is smaller on average, but the difference stays within the run-to-run
+spread, and the main visible difference, the exchange of particles at the open boundaries, follows
+from the different boundary treatment.
+% =====================================================================
+\section{Restart verification}\label{sec:res_restart}%
+% =====================================================================
+A restart has to continue the continuous run from the state saved in the restart file, so that the
+two runs differ at most by round-off (\cref{sec:restart_requirements}).
+The SYCL case was checked against this requirement in two ways, and the SPHinXsim case in the same
+two ways in \cref{sec:res_restart_sim}.
+For the build without SYCL on one processor core, all operations run in a fixed order, so a
+continuous run repeats exactly and the restarted run can be compared with it value by value.
+On the \ac{GPU} and the \ac{CPU}, where repeated runs differ, the restarted runs are compared with the
+differences between the continuous runs.
+All restarts begin with the restart file from step~1000.
+
+% ---------------------------------------------------------------------
+\subsection{Exact check of the SYCL case on one processor core}\label{sec:res_restart_exact}%
+% ---------------------------------------------------------------------
+The two continuous runs of the build without SYCL were compared first.
+Their restart files at steps 500, 1000 and 1500 are identical byte for byte, so every stored variable
+of every particle, from the positions and velocities to the deformation gradient and the active
+strain of the fish, has the same value in both runs.
+On one core, the case therefore repeats exactly, and any difference between a continuous and a
+restarted run is due to the restart.
+
+\Cref{tab:res_restart_exact} compares the energy of the water in the continuous run with that in the
+run restarted from its file at step~1000.
+The relative difference is the absolute difference of the two energies at the same step, divided by
+the energy of the continuous run.
+At the restart step and at the next output, 100 advection steps later, the two values agree in all
+nine digits written to the energy file.
+A difference appears in the seventh digit at the second output after the restart.
+It grows by about three orders of magnitude over the next 100 advection steps and reaches several
+per cent 100 steps later.
+A comparison of the two restart files from step~1500 shows that the position of a fish particle
+differs by up to 0.9~mm. The same restart files show that the number of fluid particles also agrees, with 53\,709 particles
+at the restart step and 53\,698 at step~1500 in both runs.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Mechanical energy of the water in the continuous run and in the run restarted from
+    step~1000, build without SYCL on one processor core.}
+  \label{tab:res_restart_exact}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.4cm}|>{\raggedright\arraybackslash}p{1.8cm}%
+                  |>{\raggedright\arraybackslash}p{3.2cm}|>{\raggedright\arraybackslash}p{3.2cm}%
+                  |>{\raggedright\arraybackslash}p{3.0cm}|}
+    \hline
+    \textbf{Step} & \textbf{Time [s]} & \textbf{Continuous [J/m]} & \textbf{Restarted [J/m]}
+      & \textbf{Relative difference [--]} \\ \hline
+    1000 & 0.912 & 0.192105231 & 0.192105231 & 0 \\[0.6em] \hline
+    1100 & 1.003 & 0.157609859 & 0.157609859 & 0 \\[0.6em] \hline
+    1200 & 1.094 & 0.167650252 & 0.167650190 & $3.7 \times 10^{-7}$ \\[0.6em] \hline
+    1300 & 1.184 & 0.240234175 & 0.240429456 & $8.1 \times 10^{-4}$ \\[0.6em] \hline
+    1400 & 1.275 & 0.252809941 & 0.234686970 & $7.2 \times 10^{-2}$ \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+The restart is therefore exact up to the precision of the stored values.
+In double precision, the restart file stores 15 significant digits per value
+(\cref{sec:restart_sycl}), whereas 17 digits are needed to reproduce a value exactly, so the restored
+state differs from the state in memory in the last one or two digits.
+Such a difference stays invisible in the energy for the first output after the restart.
+The flow around the undulating body of the fish then amplifies it, as it amplifies any small
+disturbance, until it reaches the size of the differences between runs on the \ac{GPU} or on several
+\ac{CPU} threads.
+A missing or wrongly restored variable would instead change the energy within these first 100
+steps, so the agreement over these steps shows that the restart restores the complete state.
+
+% ---------------------------------------------------------------------
+\subsection{Restarts of the SYCL case on GPU and CPU}\label{sec:res_restart_devices}%
+% ---------------------------------------------------------------------
+On both the \ac{GPU} and the \ac{CPU}, each of the ten continuous runs per device was restarted from
+its own file at step~1000.
+\Cref{fig:res_energy} shows one of these pairs per device, and \cref{tab:res_restart_pairs} lists the
+relative differences, as defined in \cref{sec:res_restart_exact}, for all twenty.
+At the restart step, the energy of the restarted run differs from that of its continuous run by at
+most $1.5 \times 10^{-7}$ of the continuous run's value.
+This is about one unit in the last digit of a single-precision value, the level expected from
+storing six significant digits in the restart file.
+At the next output, 100 advection steps later, the difference is already between $7 \times 10^{-4}$
+and $4 \times 10^{-2}$ on the \ac{GPU} and between $4 \times 10^{-3}$ and $1.4 \times 10^{-1}$ on the
+\ac{CPU}.
+The difference grows much faster than on one core.
+The parallel sums change their order at every step, in the restarted run as in any repeated
+run, so the two runs diverge from the first step after the restart.
+In \cref{fig:res_energy}, the restarted runs closely follow their continuous runs for a few outputs,
+then deviate by amounts similar to the differences between the continuous runs.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Relative difference in the mechanical energy of the water between each continuous run
+    and its restart from step~1000, on the GPU and the CPU.}
+  \label{tab:res_restart_pairs}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.1cm}%
+                  |>{\raggedright\arraybackslash}p{1.8cm}|>{\raggedright\arraybackslash}p{1.8cm}%
+                  |>{\raggedright\arraybackslash}p{1.8cm}%
+                  |>{\raggedright\arraybackslash}p{1.8cm}|>{\raggedright\arraybackslash}p{1.8cm}%
+                  |>{\raggedright\arraybackslash}p{1.8cm}|}
+    \hline
+    & \multicolumn{3}{c|}{\textbf{GPU}} & \multicolumn{3}{c|}{\textbf{CPU}} \\ \hline
+    \textbf{Run} & \textbf{Restart} & \textbf{Next output} & \textbf{Largest}
+      & \textbf{Restart} & \textbf{Next output} & \textbf{Largest} \\ \hline
+    1  & 0                    & $3.1\times10^{-2}$ & 0.20 & $1.2\times10^{-7}$ & $1.3\times10^{-2}$ & 0.10 \\[0.6em] \hline
+    2  & 0                    & $3.8\times10^{-2}$ & 0.29 & $8.7\times10^{-8}$ & $1.4\times10^{-1}$ & 0.14 \\[0.6em] \hline
+    3  & 0                    & $4.4\times10^{-2}$ & 0.18 & $6.7\times10^{-8}$ & $4.2\times10^{-3}$ & 0.22 \\[0.6em] \hline
+    4  & 0                    & $7.9\times10^{-3}$ & 0.23 & $1.4\times10^{-7}$ & $1.2\times10^{-2}$ & 0.21 \\[0.6em] \hline
+    5  & $1.5\times10^{-7}$   & $2.1\times10^{-2}$ & 0.11 & 0                  & $1.3\times10^{-2}$ & 0.20 \\[0.6em] \hline
+    6  & 0                    & $2.3\times10^{-2}$ & 0.21 & 0                  & $6.8\times10^{-3}$ & 0.23 \\[0.6em] \hline
+    7  & 0                    & $2.3\times10^{-2}$ & 0.18 & $7.8\times10^{-8}$ & $5.5\times10^{-2}$ & 0.11 \\[0.6em] \hline
+    8  & $6.2\times10^{-8}$   & $6.8\times10^{-4}$ & 0.31 & $6.1\times10^{-8}$ & $2.4\times10^{-2}$ & 0.04 \\[0.6em] \hline
+    9  & $7.1\times10^{-8}$   & $5.9\times10^{-3}$ & 0.16 & $7.6\times10^{-8}$ & $2.6\times10^{-2}$ & 0.15 \\[0.6em] \hline
+    10 & $1.3\times10^{-7}$   & $1.0\times10^{-2}$ & 0.40 & 0                  & $1.7\times10^{-2}$ & 0.19 \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+To judge these differences, they are compared with those between the continuous runs of
+the same device, which involve no restarts.
+After $t \approx 0.91$~s, the energies of the ten continuous runs of one device differ from each other
+by up to 0.39 of their mean on the \ac{GPU} and up to 0.43 on the \ac{CPU}.
+The largest relative difference between a restarted run and its continuous run is of the same size
+or smaller, up to 0.40 on the \ac{GPU} and up to 0.23 on the \ac{CPU}.
+A restarted run on the \ac{GPU} or the \ac{CPU} thus behaves like one more repetition of the
+continuous run from the restart step on.
+Together with the exact check in \cref{sec:res_restart_exact}, this shows that the restart of the
+SYCL case restores the complete state, and that the later differences on both devices are those that
+any two runs of the case show.
+
+% ---------------------------------------------------------------------
+\subsection{Restart in the SPHinXsim case}\label{sec:res_restart_sim}%
+% ---------------------------------------------------------------------
+The restart of the SPHinXsim case was checked using the same two methods as the SYCL case.
+On one processor core, one continuous run and its restart from step~1000 were compared value by
+value.
+On the \ac{CPU} threads, each of the ten continuous runs was restarted from its own file at
+step~1000, and the restarted runs were compared with the differences between the continuous runs.
+A restarted run reads the particles from its continuous run's reload file and skips the
+relaxation, so both runs start with the same particles.
+
+\Cref{tab:res_restart_exact_sim} lists the energy of the water for the run on one core.
+As in the SYCL case, the two runs agree in all nine digits at the restart step and at the next output,
+100 advection steps later.
+Only one continuous run was made on one core, but this exact agreement already shows that both runs
+perform the same operations in the same order.
+At the second output, the difference is $6.9 \times 10^{-7}$ of the value, of the same order as the
+$3.7 \times 10^{-7}$ of the SYCL case, and it then grows to several per cent.
+The SPHinXsim case also stores its restart files with 15 significant digits in double precision, so
+the same explanation applies as in \cref{sec:res_restart_exact}.
+The restart restores the complete state, and the small rounding of the stored values becomes visible
+in the energy only after the first 100 steps, once the flow has amplified it.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Mechanical energy of the water in the continuous run and in the run restarted from
+    step~1000, SPHinXsim case on one processor core.}
+  \label{tab:res_restart_exact_sim}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.4cm}|>{\raggedright\arraybackslash}p{1.8cm}%
+                  |>{\raggedright\arraybackslash}p{3.2cm}|>{\raggedright\arraybackslash}p{3.2cm}%
+                  |>{\raggedright\arraybackslash}p{3.0cm}|}
+    \hline
+    \textbf{Step} & \textbf{Time [s]} & \textbf{Continuous [J/m]} & \textbf{Restarted [J/m]}
+      & \textbf{Relative difference [--]} \\ \hline
+    1000 & 0.911 & 0.206238547 & 0.206238547 & 0 \\[0.6em] \hline
+    1100 & 1.002 & 0.233254642 & 0.233254642 & 0 \\[0.6em] \hline
+    1200 & 1.091 & 0.212663278 & 0.212663131 & $6.9 \times 10^{-7}$ \\[0.6em] \hline
+    1300 & 1.182 & 0.211717714 & 0.202499160 & $4.4 \times 10^{-2}$ \\[0.6em] \hline
+    1400 & 1.273 & 0.204813132 & 0.216553959 & $5.7 \times 10^{-2}$ \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+\Cref{tab:res_restart_pairs_sim} lists the relative differences for the ten restarts on the \ac{CPU}
+threads, and \cref{fig:res_sim_energy} shows the pair of the selected run.
+In nine of the ten pairs, the energy of the restarted run equals that of its continuous run in all
+nine digits at the restart step.
+In the remaining pair, the two values differ by $5.5 \times 10^{-6}$ of the value.
+In seven pairs, the energies still agree in all digits at the next output, 100 advection steps later.
+In the other three pairs, the difference at this output lies between $3 \times 10^{-7}$ and
+$1.7 \times 10^{-3}$.
+This differs from the SYCL case, where the two runs of every pair differed by between
+$7 \times 10^{-4}$ and $1.4 \times 10^{-1}$ at this output.
+A likely reason is the precision.
+A change in the order of the parallel sums affects a value computed in double precision only in its
+last digits, far below the nine digits of the energy file, whereas in single precision it affects
+the seventh digit.
+The separation between the two runs can therefore become visible later in the SPHinXsim case, even if it
+starts in the same way.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Relative difference in the mechanical energy of the water between each continuous run of
+    the SPHinXsim case and its restart from step~1000, on the threads of the CPU.}
+  \label{tab:res_restart_pairs_sim}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.1cm}%
+                  |>{\raggedright\arraybackslash}p{2.6cm}|>{\raggedright\arraybackslash}p{2.6cm}%
+                  |>{\raggedright\arraybackslash}p{2.6cm}|}
+    \hline
+    \textbf{Run} & \textbf{Restart} & \textbf{Next output} & \textbf{Largest} \\ \hline
+    1  & $5.5\times10^{-6}$ & $2.8\times10^{-7}$ & 0.006 \\[0.6em] \hline
+    2  & 0 & 0                  & 0.16 \\[0.6em] \hline
+    3  & 0 & 0                  & 0.32 \\[0.6em] \hline
+    4  & 0 & 0                  & 0.10 \\[0.6em] \hline
+    5  & 0 & $1.7\times10^{-3}$ & 0.12 \\[0.6em] \hline
+    6  & 0 & $1.3\times10^{-3}$ & 0.22 \\[0.6em] \hline
+    7  & 0 & 0                  & 0.22 \\[0.6em] \hline
+    8  & 0 & 0                  & 0.16 \\[0.6em] \hline
+    9  & 0 & 0                  & 0.13 \\[0.6em] \hline
+    10 & 0 & 0                  & 0.24 \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+After the restart step, the energies of the ten continuous runs differ from each other by up to
+0.32 of their mean.
+The largest difference between a restarted run and its continuous run lies between 0.006 and 0.32,
+about the same size as the difference between continuous runs.
+As in the SYCL case, a restarted run behaves like one more repetition of the continuous run from the
+restart step on.
+The restart of the SPHinXsim case restores the complete state on one core, and on several
+threads, nine of ten restarted runs start with exactly the same energy as their continuous runs.
+In double precision, the restarted runs agree with their continuous runs in all digits of the energy
+file for longer than in the SYCL case.
+%
+% =====================================================================
+\section{Run-to-run variability}\label{sec:res_variability}%
+% =====================================================================
+Repeated runs of the SYCL case on the \ac{GPU} or the \ac{CPU} do not yield identical results
+(\cref{sec:restart_requirements}), and the restarted runs in \cref{sec:res_restart_devices} showed
+how quickly their differences grow.
+
+\Cref{tab:res_runs_all} lists the main quantities of all twenty continuous runs.
+The forward and lateral displacements are again evaluated from the centroid averaged over one period
+of the active strain at the start and at the end of the run (\cref{sec:res_sycl_motion}); the
+amplitude is half the range of the lateral position in the last period, and the mean energy is
+taken over the values written after $t = 0.5$~s.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Results of the twenty continuous runs of the SYCL case: forward displacement $s_x$,
+    lateral displacement $s_y$ and amplitude $A_y$ of the lateral oscillation of the fish
+    centroid, largest and mean mechanical energy of the water, and number of deleted fluid
+    particles.}
+  \label{tab:res_runs_all}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.9cm}%
+                  |>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{1.5cm}%
+                  |>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{1.9cm}%
+                  |>{\raggedright\arraybackslash}p{1.9cm}|>{\raggedright\arraybackslash}p{1.4cm}|}
+    \hline
+    \textbf{Run} & \textbf{$s_x$ [mm]} & \textbf{$s_y$ [mm]} & \textbf{$A_y$ [mm]}
+      & \textbf{Largest energy [J/m]} & \textbf{Mean energy [J/m]} & \textbf{Deleted} \\ \hline
+    GPU 1  & 13.1 & $+0.74$ & 0.73 & 0.255 & 0.210 & 4 \\
+    GPU 2  & 17.1 & $-0.60$ & 0.77 & 0.273 & 0.215 & 1 \\
+    GPU 3  & 24.2 & $+0.36$ & 0.81 & 0.307 & 0.220 & 2 \\
+    GPU 4  & 14.7 & $-0.00$ & 0.77 & 0.269 & 0.212 & 5 \\
+    GPU 5  & 27.2 & $-1.43$ & 0.86 & 0.280 & 0.218 & 3 \\
+    GPU 6  & 30.8 & $-0.12$ & 0.77 & 0.275 & 0.225 & 7 \\
+    GPU 7  & 25.4 & $-0.34$ & 0.84 & 0.269 & 0.219 & 7 \\
+    GPU 8  & 16.8 & $+1.21$ & 0.60 & 0.241 & 0.205 & 3 \\
+    GPU 9  & 20.8 & $-0.85$ & 0.85 & 0.270 & 0.206 & 2 \\
+    GPU 10 & 15.1 & $-2.49$ & 0.92 & 0.238 & 0.199 & 5 \\[0.6em] \hline
+    \textbf{GPU mean} & 20.5 & $-0.35$ & 0.79 & 0.268 & 0.213 & 3.9 \\[0.6em] \hline
+    CPU 1  & 15.0 & $+0.83$ & 0.77 & 0.252 & 0.211 & 3 \\
+    CPU 2  & 21.4 & $+1.01$ & 0.64 & 0.276 & 0.208 & 4 \\
+    CPU 3  & 14.0 & $-2.36$ & 0.93 & 0.267 & 0.207 & 7 \\
+    CPU 4  & 23.2 & $-1.33$ & 0.87 & 0.248 & 0.208 & 4 \\
+    CPU 5  & 17.1 & $+0.34$ & 0.73 & 0.284 & 0.201 & 15 \\
+    CPU 6  & 35.7 & $+0.46$ & 0.73 & 0.296 & 0.217 & 3 \\
+    CPU 7  & 19.8 & $+0.68$ & 0.81 & 0.305 & 0.208 & 9 \\
+    CPU 8  & 2.8  & $+0.40$ & 0.76 & 0.247 & 0.218 & 2 \\
+    CPU 9  & 24.2 & $-1.13$ & 0.99 & 0.273 & 0.206 & 6 \\
+    CPU 10 & 28.0 & $-0.71$ & 0.78 & 0.269 & 0.216 & 7 \\[0.6em] \hline
+    \textbf{CPU mean} & 20.1 & $-0.18$ & 0.80 & 0.272 & 0.210 & 6.0 \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+The spread is largest in the forward displacement.
+On the \ac{GPU}, the fish moved between 13.1 and 30.8~mm, so the farthest run covered more than
+twice the distance of the shortest.
+On the \ac{CPU}, the range is wider, from 2.8 to 35.7~mm, primarily due to a single run in which
+the fish moved only 2.8~mm.
+That run ended normally.
+Its largest and its mean energy lie within 1\,\% of the values of the other runs, and it lost two
+particles, one fewer than any other run, so it is a member of the same distribution rather than a
+failed run.
+Unlike the forward displacement, the mean energy of each run lies within about 7\,\% of the average
+over the ten runs of its device, and the amplitude of the lateral oscillation lies between 0.60 and 0.99~mm.
+The tail beat is thus similar in all runs, while the distance the fish covers differs by more
+than a factor of two.
+\Cref{fig:res_energy_all} shows the energy of all runs over time.
+On each device, the curves from all runs lie within the same range and repeatedly cross each other.
+Single values at the same output differ by up to about 40\,\% (\cref{sec:res_restart_devices}), so
+the small spread stated above holds for the mean energy of a run, not for single values.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sycl_energy_all.pdf}
+  \caption{Mechanical energy of the water in all ten continuous runs of the SYCL case on the GPU (top)
+    and the CPU (bottom). The coloured line is the run shown in \cref{fig:res_energy,fig:res_centroid}.}
+  \label{fig:res_energy_all}
+\end{figure}
+
+\Cref{fig:res_spread} shows how the differences in the forward displacement develop during the run.
+At $t = 0.25$~s, all runs of both devices still lie within 1.5~mm of each other, while the fish
+starts to bend but hardly moves forward.
+Once the fish starts to swim, the curves separate, and each run then moves forward at a nearly
+constant rate of its own, so the distances between the curves keep growing.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sycl_spread.pdf}
+  \caption{Forward displacement of the fish centroid in all ten continuous runs on the GPU (top) and
+    the CPU (bottom). The coloured line is the run shown in \cref{fig:res_energy,fig:res_centroid}.}
+  \label{fig:res_spread}
+\end{figure}
+
+In numbers, the standard deviation of the displacement over the ten runs of a device, taken at each
+output time, grows from less than 0.5~mm at $t = 0.25$~s to 7.0~mm on the \ac{GPU} and 10.0~mm on
+the \ac{CPU} at the end of the run.
+These end values are larger than the 6.1 and 8.8~mm of \cref{sec:res_sim_motion}, which are computed
+from the displacement averaged over one period (\cref{tab:res_runs_all}).
+From $t = 1.0$~s on, the standard deviation stays at about a third of the mean displacement on the
+\ac{GPU} and at about one half on the \ac{CPU}.
+The runs therefore separate during the start of the swimming motion, and later the differences grow
+in proportion to the distance covered.
+
+Throughout the run, the means of the two devices differ by much less than one standard deviation,
+consistent with \cref{sec:res_sycl}.
+The larger standard deviation for the \ac{CPU} is mainly due to the single short run.
+With ten runs per device, this difference in spread provides no evidence of a difference between the devices.
+
+The build without SYCL on one processor core yields a single value rather than a spread, since its two
+continuous runs are identical (\cref{sec:res_restart_exact}), with a forward displacement of 9.8~mm.
+This single value lies below the range of the \ac{GPU} runs and within that of the \ac{CPU} runs.
+Since it is the result of a single configuration in double precision, it is not compared further.
+
+The standard deviation of the forward displacement amounts to about a third of its mean or
+more.
+This confirms that single runs cannot be compared with each other, so the comparisons in
+\cref{sec:res_sycl,sec:res_sim} use means over ten runs.
+
+The runs of the SPHinXsim case scatter in the same way.
+In addition to the order of the parallel sums, they also differ in their initial particles, since
+every run relaxes the water from its own random start (\cref{sec:sim_case}).
+\Cref{tab:res_runs_sim} lists the same quantities as \cref{tab:res_runs_all} for its ten continuous
+runs, with the number of fluid particles lost at the open boundaries in place of the deleted
+particles (\cref{sec:res_sim_particles}).
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Results of the ten continuous runs of the SPHinXsim case, with the quantities in
+    \cref{tab:res_runs_all} and the net loss of fluid particles.}
+  \label{tab:res_runs_sim}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{1.9cm}%
+                  |>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{1.5cm}%
+                  |>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{1.9cm}%
+                  |>{\raggedright\arraybackslash}p{1.9cm}|>{\raggedright\arraybackslash}p{1.4cm}|}
+    \hline
+    \textbf{Run} & \textbf{$s_x$ [mm]} & \textbf{$s_y$ [mm]} & \textbf{$A_y$ [mm]}
+      & \textbf{Largest energy [J/m]} & \textbf{Mean energy [J/m]} & \textbf{Net loss} \\ \hline
+    1  & 10.2 & $-0.82$ & 0.78 & 0.278 & 0.201 & 258 \\
+    2  & 21.7 & $+2.09$ & 0.71 & 0.265 & 0.213 & 297 \\
+    3  & 12.1 & $-0.40$ & 0.89 & 0.244 & 0.195 & 289 \\
+    4  & 24.8 & $+0.27$ & 0.74 & 0.244 & 0.206 & 285 \\
+    5  & 14.8 & $+1.17$ & 0.77 & 0.271 & 0.216 & 284 \\
+    6  & 3.6  & $-0.08$ & 0.84 & 0.229 & 0.192 & 296 \\
+    7  & 13.5 & $-2.53$ & 1.08 & 0.259 & 0.189 & 283 \\
+    8  & 14.6 & $+0.26$ & 0.86 & 0.229 & 0.200 & 313 \\
+    9  & 25.1 & $+0.02$ & 0.85 & 0.276 & 0.207 & 251 \\
+    10 & 16.7 & $+1.06$ & 0.71 & 0.266 & 0.201 & 271 \\[0.6em] \hline
+    \textbf{Mean} & 15.7 & $+0.10$ & 0.82 & 0.256 & 0.202 & 283 \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+The picture is the same as in the SYCL case.
+The forward displacement varies most, between 3.6 and 25.1~mm, with one short run of 3.6~mm, which
+again ended normally and lies within the range of the other runs for all other quantities.
+The mean energy of each run lies within about 7\,\% of the average over the ten runs, and the
+amplitude of the lateral oscillation lies between 0.71 and 1.08~mm.
+The energy curves of all runs again lie in one range and cross each other
+(\cref{fig:res_energy_all_sim}, drawn with the same energy axis as \cref{fig:res_energy_all}), and
+they start lower than in the SYCL case, as noted in \cref{sec:res_sim_energy}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim12_energy.pdf}
+  \caption{Mechanical energy of the water in all ten continuous runs of the SPHinXsim case. The
+    coloured line is the run shown in \cref{fig:res_sim_energy,fig:res_sim_centroid}.}
+  \label{fig:res_energy_all_sim}
+\end{figure}
+
+\Cref{fig:res_spread_sim} shows the forward displacement of all ten runs over time.
+At $t = 0.25$~s, all runs lie within 0.9~mm of each other, behind their initial position.
+They then separate once the fish starts to swim, as in \cref{fig:res_spread}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim12_spread.pdf}
+  \caption{Forward displacement of the fish centroid in all ten continuous runs of the SPHinXsim
+    case. The coloured line is the run shown in \cref{fig:res_sim_energy,fig:res_sim_centroid}.}
+  \label{fig:res_spread_sim}
+\end{figure}
+
+The standard deviation of the displacement over the ten runs, again taken at each output time, grows
+from 0.3~mm at $t = 0.25$~s to 7.5~mm at the end of the run, between the 7.0~mm of the \ac{GPU} and
+the 10.0~mm of the \ac{CPU}.
+Although the SPHinXsim runs also start from different particles, their scatter is not larger
+than that of the SYCL runs, which all start from the same lattice.
+This suggests that the scatter stems mainly from the flow amplifying small differences, regardless
+of their origin.
+Relative to the mean displacement, the standard deviation at the end is about two fifths of the
+mean, more than the third on the \ac{GPU} and less than the half on the \ac{CPU}.
+
+\Cref{fig:res_mean_std} compares the mean and standard deviation of the forward displacement for
+the SYCL case on both devices and for the SPHinXsim case.
+All three start with a small backward motion, which is deepest in the SPHinXsim case, with a mean of
+$-1.3$~mm at $t = 0.25$~s, compared with $-0.5$ and $-0.6$~mm on the \ac{GPU} and the \ac{CPU}.
+After that, the mean of the SPHinXsim case lies below those of the SYCL case for the rest of the run,
+by 2.9 to 3.4~mm at $t = 1.0$~s and by 4.7 to 5.7~mm at the end, while the bands of one standard
+deviation overlap throughout.
+The difference between the two cases is therefore smaller than the scatter of single runs at every
+time, in agreement with \cref{sec:res_sim_motion}.
+The lower panel of the figure shows the same quantities for the SPHinXsim variant
+discussed in \cref{sec:res_one_to_one}.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/mean_std_band.pdf}
+  \caption{Mean (line) and one standard deviation (band) of the forward displacement over ten runs:
+    SYCL case on the GPU and the CPU and SPHinXsim case (top), and the SPHinXsim case with fish
+    and water at the same spacing (bottom, \cref{sec:res_one_to_one}).}
+  \label{fig:res_mean_std}
+\end{figure}
+
+The fish's forward speed shows the course of the swimming motion more clearly than its position
+does.
+\Cref{fig:res_beat_speed} shows the forward speed averaged over one tail beat, obtained as the
+change in the centroid position over 0.25~s, centred at the time shown, and again as mean and
+standard deviation over ten runs.
+In the first tail beat, the mean speed is negative in all three groups, which is the backward motion
+at the start.
+It then rises in all of them, to between 14 and 16~mm/s at $t = 1.0$~s in the SYCL case and
+13~mm/s in the SPHinXsim case.
+In the SYCL case, the rise pauses between about 0.75 and 1.0~s, and on the \ac{CPU} the mean speed
+even falls slightly in this interval, from 15.7 to 15.5~mm/s.
+Afterwards, all curves rise again, and the largest mean speed occurs at the end of the evaluated
+time span, between 20 and 25~mm/s, indicating that the fish is still accelerating when the runs end at $t = 1.7$~s.
+A steady swimming speed is not reached within the simulated time, and the forward
+displacements in this chapter describe this accelerating phase of the motion.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/beat_speed.pdf}
+  \caption{Forward speed of the fish centroid averaged over one tail beat (0.25~s): mean (line) and
+    one standard deviation (band) over ten runs, arranged as in \cref{fig:res_mean_std}.}
+  \label{fig:res_beat_speed}
+\end{figure}
+%
+% =====================================================================
+\section{Flow visualisation}\label{sec:res_visual}%
+% =====================================================================
+The results of the previous sections describe the water and the fish through integral quantities.
+This section shows the flow field itself, for the \ac{GPU} run selected in \cref{sec:res_setup} and
+its restart, and then for the selected run of the SPHinXsim case and its restart.
+The snapshots were rendered in ParaView from the particle states, which are written every
+0.01~s, and show the velocity magnitude of the fluid particles together with the fish in one colour.
+All panels use the same colour scale from 0 to 0.25~m/s, and the few particles that move faster are
+drawn in the darkest red.
+Each panel covers the full length of the water and the height range from $y = 0.05$ to 0.35~m, which
+contains the fish and the flow around it.
+The 0.05~m strips at the top and bottom of the water are not shown.
+The particle speeds and distances quoted in this section are evaluated from all fluid particles of
+the same snapshots.
+
+% ---------------------------------------------------------------------
+\subsection{Development of the flow}\label{sec:res_visual_development}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_snapshots} shows the first part of the run.
+At $t = 0$, the water is at rest, and the fish is straight.
+At $t = 0.25$~s, the body has begun to bend, and the water moves noticeably only in a thin layer
+along the body.
+Half of the fluid particles are slower than 0.008~m/s at this time, and 1.8\,\% of them are faster
+than 0.05~m/s.
+These faster particles lie close to the body, half of them within 9~mm and 99\,\% within 35~mm of
+the nearest fish particle.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sycl_snapshots.pdf}
+  \caption{Velocity magnitude of the water in the SYCL case on the GPU at $t = 0$, 0.25 and 0.75~s.
+    Full length of the water, $0.05 \le y \le 0.35$~m.}
+  \label{fig:res_snapshots}
+\end{figure}
+
+At $t = 0.75$~s, the fish swims forward, and a region of faster flow has formed at the tail, where 
+the active strain is strongest (\cref{eq:active_wave}).
+The share of particles faster than 0.05~m/s has grown to 3.0\,\%, and 99\,\% of them lie within
+56~mm of the fish.
+Apart from three isolated particles, none of them is farther than 0.1~m from the fish.
+The bulk of the water is still nearly at rest, with half the particles moving slower than 0.010~m/s.
+
+% ---------------------------------------------------------------------
+\subsection{Flow at the restart and at the end of the run}\label{sec:res_visual_restart}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_restart_snapshots} compares the continuous run with its restart, at the restart step
+and at the end of the run.
+At the restart step, the restarted run begins from the state saved by the continuous run.
+The closest snapshot of the continuous run, at $t = 0.906$~s, was written 4.5~ms before the restart
+state at $t = 0.910$~s.
+This is less than 2\,\% of one tail beat, so the two upper panels can be compared directly, and they
+show the same flow field.
+The agreement of the two states at the restart step is shown by the energy in
+\cref{tab:res_restart_pairs}, not by the snapshots.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth,height=0.95\textheight,keepaspectratio]{figures/sycl_restart_snapshots.pdf}
+  \caption{Velocity magnitude of the water in the continuous and the restarted run of the SYCL case
+    on the GPU, at the restart (upper two panels) and at the end of the run (lower two panels).}
+  \label{fig:res_restart_snapshots}
+\end{figure}
+
+At the end of the run, the regions of faster flow have separated from the tail and lie behind the
+fish, together with smaller regions along the body.
+Compared with \cref{fig:res_snapshots}, the fish has moved to the right, in its forward direction.
+The flow around the fish has increased during the run, and 5.0\,\% of the fluid particles are now
+moving faster than 0.05~m/s.
+They still lie close to the fish, with 99\,\% of them within 82~mm.
+The fastest particles reach 0.70~m/s near the body, while half of all fluid particles remain slower
+than 0.012~m/s.
+Within 0.05~m of the edges of the water, the largest speed is 0.076~m/s, about a tenth of that near the
+fish, so the flow induced by the fish remains concentrated around it.
+
+The restarted run shows the same kind of flow structures behind the tail, at slightly different
+positions.
+This agrees with \cref{sec:res_restart_devices}, since, from the restart step on, the restarted
+run behaves like one more repetition of the continuous run, and its flow field differs from that of
+the continuous run as it would for any other repetition.
+
+% ---------------------------------------------------------------------
+\subsection{Flow in the SPHinXsim case}\label{sec:res_visual_sim}%
+% ---------------------------------------------------------------------
+\Cref{fig:res_sim_snapshots,fig:res_sim_restart_snapshots} show the selected run of the SPHinXsim
+case and its restart, with the same view and colour scale as for the SYCL case.
+The flow develops in the same way.
+At $t = 0.25$~s, the water moves noticeably only in a thin layer along the body.
+Half of the fluid particles are slower than 0.006~m/s, and 1.5\,\% of them are faster than
+0.05~m/s, close to the 1.8\,\% of the SYCL case.
+These faster particles lie close to the body as well, with half of them within 8~mm and 99\,\% within
+27~mm of the nearest fish particle.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim12_snapshots.pdf}
+  \caption{Velocity magnitude of the water in the selected run of the SPHinXsim case at $t = 0$,
+    0.25 and 0.75~s, with the view and colour scale of \cref{fig:res_snapshots}.}
+  \label{fig:res_sim_snapshots}
+\end{figure}
+
+At $t = 0.75$~s, a region of faster flow has formed at the tail, as in the SYCL case.
+The share of particles faster than 0.05~m/s has grown to 3.1\,\%, against 3.0\,\% in the SYCL case,
+and 99\,\% of them lie within 41~mm of the fish, against 56~mm, with none farther than 0.1~m.
+In this snapshot, the fish sets about the same share of the fluid particles in faster motion as
+in the SYCL case, but this flow remains closer to the body.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth,height=0.95\textheight,keepaspectratio]{figures/sim12_restart_snapshots.pdf}
+  \caption{Velocity magnitude of the water in the continuous and the restarted run of the SPHinXsim
+    case, at the restart (upper two panels) and at the end of the run (lower two panels).}
+  \label{fig:res_sim_restart_snapshots}
+\end{figure}
+
+At the restart, the continuous run wrote a snapshot at the restart step itself, at $t = 0.910$~s,
+and the two panels show the same flow field.
+At the end of the run, regions of faster flow lie behind the tail and along the body, as in the SYCL
+case.
+The share of particles faster than 0.05~m/s is 4.9\,\%, against 5.0\,\% in the SYCL case.
+All of them lie within 0.1~m of the fish, 99\,\% within 63~mm, compared with 82~mm in the SYCL case.
+The fastest particles reach 0.58~m/s near the body, compared with 0.70~m/s in the SYCL case, while half
+of all fluid particles remain slower than 0.009~m/s.
+Within 0.05~m of the edges of the water, the largest speed is 0.037~m/s, about a fifteenth of that
+near the fish.
+The restarted run again shows the same kind of flow structures at slightly different positions, as
+expected from \cref{sec:res_restart_sim}.
+
+Both cases produce the same flow pattern around the fish: a thin moving layer along the body at
+first, followed by regions of faster flow at the tail.
+In the SPHinXsim case, a similar share of the water is set in faster motion, but this flow remains
+closer to the body, and its fastest particles are slower, in line with the mean energy of the water,
+which is 4 to 5\,\% lower (\cref{sec:res_sim}).
+%
+% =====================================================================
+\section{Fish and water at the same particle spacing}\label{sec:res_one_to_one}%
+% =====================================================================
+Before the fish was assigned its own particle spacing, the SPHinXsim case used a single spacing of
+\SI{2.5}{\milli\metre} for both bodies.
+As a small additional experiment, this variant was run in the same way as in
+\cref{sec:res_sim}, with ten continuous runs and ten restarts from step~1000, on SPHinXsim-Projects
+commit \texttt{5d076723}.
+It is not an aim of this work and is not part of the final case; it is reported here only to show
+how differently the same fish behaves in this set-up.
+In this section, the variant is called 1:1, after the ratio of fish spacing to water spacing, as
+opposed to 1:2 in \cref{sec:res_sim}.
+
+The variant differs from the 1:2 case in more than the spacing.
+Its fish has 686 particles instead of 2738, and its smoothing length is that of the water.
+Both bodies are relaxed, the fish together with the water, and the water is kept inside its own
+shape by the level set of that shape rather than by that of the whole domain.
+\Cref{fig:res_one_to_one} shows the result at $t = 0$.
+The fish particles are as large as the water particles and lie irregularly after the relaxation, so
+the outline of the body, and in particular the thin tail, is resolved by only a few particles across.
+All further settings are those of the 1:2 case.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/res_1to1.pdf}
+  \caption{Initial particles of the 1:1 variant of the SPHinXsim case at $t = 0$, with fish and water
+    at the same spacing of \SI{2.5}{\milli\metre}, drawn as in \cref{fig:res_relaxed_sim}.}
+  \label{fig:res_one_to_one}
+\end{figure}
+
+\Cref{fig:res_spread_one_to_one} shows the forward displacement of all ten continuous runs.
+As in the 1:2 case, all runs first move backwards, and at $t = 0.25$~s they lie between $-3.7$ and
+$0.0$~mm.
+In contrast to the 1:2 case, most of them keep moving backwards.
+After 1.7~s, eight of the ten runs have moved backwards and only two forwards, by 15.1 and 17.4~mm.
+The single runs lie between $-60.4$ and $+17.4$~mm, with a mean of $-10.4$~mm and a median of
+$-8.7$~mm over the ten runs.
+The run with the largest backward displacement also drifted by $-15.7$~mm in the lateral direction,
+whereas the lateral displacement of all other runs stays within $\pm 5.2$~mm.
+The standard deviation of the forward displacement grows to 24.3~mm at the end of the run, more than
+three times that of the 1:2 case, and the lower panels of \cref{fig:res_mean_std,fig:res_beat_speed}
+show that the mean speed stays negative throughout.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim11_spread.pdf}
+  \caption{Forward displacement of the fish centroid in all ten continuous runs of the 1:1 variant.
+    The coloured line is the run closest to the mean, shown in
+    \cref{fig:res_one_to_one_restart,fig:res_one_to_one_snapshots}.}
+  \label{fig:res_spread_one_to_one}
+\end{figure}
+
+The energy of the water, shown in \cref{fig:res_energy_one_to_one}, separates the runs in the same
+way.
+The two runs that swim forward have the lowest mean energy after $t = 0.5$~s, 0.10 and 0.11~J/m, and
+lose only 19 and 28 fluid particles at the open boundaries.
+The eight backwards-moving runs have higher energies and fall into three groups.
+Five of them move backwards by between 4.4 and 10.5~mm, with mean energies between 0.15 and
+0.21~J/m and losses between 155 and 243 particles.
+The run with the largest backward and lateral drift has a mean energy of 0.31~J/m.
+The remaining two runs move backwards by 22.4 and 16.1~mm, have mean energies of 0.46 and 0.51~J/m and lose 505
+and 555 particles.
+In the 1:2 case, the mean energy of all runs lies between 0.19 and 0.22~J/m.
+The 1:1 variant, therefore, does not yield a single behaviour with scatter around it, but rather
+several distinct outcomes, and the energy put into the water varies by a factor of five between them.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim11_energy.pdf}
+  \caption{Mechanical energy of the water in all ten continuous runs of the 1:1 variant. The
+    coloured line is the run closest to the mean, shown in
+    \cref{fig:res_one_to_one_restart,fig:res_one_to_one_snapshots}.}
+  \label{fig:res_energy_one_to_one}
+\end{figure}
+
+The flow field shows which parts of the water carry this energy.
+\Cref{fig:res_one_to_one_snapshots} shows the run closest to the mean and its restart, with the view
+and colour scale of \cref{sec:res_visual}, at the restart ($t = 0.927$~s for the continuous run and
+0.925~s for the state read from the restart file) and at the end of the run.
+Besides a large region of fast flow at the tail, two narrow streams of faster water leave the body
+at about mid-length, one upwards and one downwards, which do not occur in the 1:2 case
+(\cref{fig:res_sim_snapshots,fig:res_sim_restart_snapshots}).
+In the run with the highest energy, these streams already appear at $t = 0.25$~s and reach the top
+and bottom edges of the water by the end of the run.
+In this run, all particles that left the water had started above and below the fish, at
+$0.25 \le x \le 0.49$~m, and crossed only the top and bottom edges.
+The first of them crossed an edge between $t = 0.032$ and 0.042~s.
+In the two runs that swim forward, no such streams were seen.
+The runs with the strongest streams have the highest energies and the largest particle losses, and
+they move backwards.
+The cause of the streams was not determined in this work.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth,height=0.95\textheight,keepaspectratio]{figures/sim11_restart_snapshots.pdf}
+  \caption{Velocity magnitude of the water in the continuous and the restarted run of the 1:1 variant
+    closest to the mean, at the restart (upper two panels) and at the end of the run (lower two panels).}
+  \label{fig:res_one_to_one_snapshots}
+\end{figure}
+
+The restart works as in the 1:2 case.
+In nine of the ten pairs, the energy of the restarted run equals that of its continuous run in all
+nine digits at the restart step, and in the remaining pair the two differ by
+$4.6 \times 10^{-7}$ of the value.
+At the next output, all ten pairs still agree in all digits.
+\Cref{fig:res_one_to_one_restart} shows the pair of the run closest to the mean.
+After the restart, the largest difference between a restarted run and its continuous run is
+between 0.012 and 0.043 of the value, far below the spread of up to 1.94 times the mean observed in
+the continuous runs.
+Each restarted run also keeps the direction of its continuous run, forward or backward, in all ten
+pairs.
+The outcome of a run is therefore already decided before the restart at $t \approx 0.9$~s.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/sim11_restart_energy.pdf}
+  \caption{Mechanical energy of the water in the continuous run of the 1:1 variant closest to the
+    mean and in its restart from step~1000.}
+  \label{fig:res_one_to_one_restart}
+\end{figure}
+
+The continuous runs took 97.1~s on average, between 96.0 and 97.6~s, and the restarts about
+42~s, about half the time of the 1:2 case, whose finer fish has four times as many particles.
+
+In summary, the 1:1 variant runs to the end and restarts correctly, but its fish moves backwards in
+most runs, the runs split into groups whose energies differ by up to a factor of five, and streams of fast water leave the
+middle of the body.
+Since the variant differs from the 1:2 case in the spacing of the fish, the relaxation of the fish
+and the level set of the water, these results cannot be attributed to the spacing alone.
+Of the two set-ups, only the 1:2 case, with the fish resolved at half the water spacing, gives the
+consistent forward swimming reported in \cref{sec:res_sim}.
+%

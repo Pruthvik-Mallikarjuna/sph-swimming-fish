@@ -1,0 +1,146 @@
+% !TeX spellcheck = en_GB
+\documentclass[AERstudentthesis%     style
+              ,optHelvetica%          font
+              %,optCMYK%            color model
+              ,optBiber% 	        bibliography tool
+              ,optBibstyleNumeric
+              %,optBibstyleAuthorYear
+              ,optEnglish% 		switch to english
+              %,optTikzExternalize% compiles faster for large tikz images
+              ]{AERlatex}%
+%
+% Set paths
+\graphicspath{{figures/}}%
+\addbibresource{source/literature.bib}%
+\AtBeginBibliography{\sloppy}%
+\sisetup{per-mode=symbol}%
+\ExecuteBibliographyOptions{urldate=long}%
+%
+%
+% Information about the thesis
+% ----------------------------
+\AERstudentthesisSetAuthorName{Pruthvik Arasikere Mallikarjuna}%
+\AERstudentthesisSetGermanTitle{\texorpdfstring{\raggedright\fontsize{18pt}{22pt}\selectfont}{}%
+Fluid-Struktur-Interaktion eines schwimmenden Fisches:\texorpdfstring{\\}{ }SPH-Simulation in SPHinXsys und SPHinXsim}%
+\AERstudentthesisSetEnglishTitle{\texorpdfstring{\raggedright\fontsize{22pt}{26pt}\selectfont}{}%
+Fluid--Structure Interaction of a Swimming Fish:\texorpdfstring{\\}{ }SPH Simulation in SPHinXsys and SPHinXsim}%
+\AERstudentthesisSetSupervisor{PD Dr.-Ing. habil. Xiangyu Hu}%
+\AERstudentthesisSetThesisDate{\AERutilsDate{3}{11}{2026}}%
+\AERsetPdfInformation{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}
+%
+%
+% Preparations for Nomenclature
+% -----------------------------
+\input{source/nomenclatureSections}
+%
+%
+%
+   \renewcommand{\topfraction}{0.85}
+   \renewcommand{\bottomfraction}{0.7}
+   \renewcommand{\textfraction}{0.1}
+   \renewcommand{\floatpagefraction}{0.85}
+   \setcounter{topnumber}{2}
+   \setcounter{totalnumber}{4}
+%
+\makeatletter\@openrightfalse\makeatother  % chapters start on the next page, no blank pages
+\usepackage{listings}% code listings in the appendices
+%
+% Float pages: start at the top of the page instead of the vertical middle
+% (AERlatex.cls centres them). Moves Table 4.1 and Fig. 6.19 to the top.
+\makeatletter
+\setlength{\@fptop}{0pt}%
+\setlength{\@dblfptop}{0pt}%
+%
+% List of figures and list of tables: a small equal gap (4 pt) before every
+% entry. The larger gap between chapters stays, because \addvspace takes
+% the larger of two gaps instead of adding them.
+\let\thesisOldLfigure\l@figure
+\renewcommand*{\l@figure}[2]{\addvspace{4pt}\thesisOldLfigure{#1}{#2}}%
+\let\thesisOldLtable\l@table
+\renewcommand*{\l@table}[2]{\addvspace{4pt}\thesisOldLtable{#1}{#2}}%
+\makeatother
+%
+\begin{document}%
+%
+% Titlepage
+% ---------
+\frontmatter%
+% Info: separate multiple supervisors by \newline
+%\AERstudentthesisTitlePageCustomDiplomarbeit{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERnamesProfAdams}{\AERstudentthesisSupervisor}{\AERstudentthesisThesisDate}%
+%\AERstudentthesisTitlePageCustomBachelorsThesis{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERnamesProfAdams}{\AERstudentthesisSupervisor}{\AERstudentthesisThesisDate}%
+%\AERstudentthesisTitlePageCustomSemesterThesis{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERnamesProfAdams}{\AERstudentthesisSupervisor}{\AERstudentthesisThesisDate}%
+%\AERstudentthesisTitlePageCustomIDP{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERnamesProfAdams}{\AERstudentthesisSupervisor}{\AERstudentthesisThesisDate}%
+% \AERstudentthesisTitlePageCustomMastersThesis{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERnamesProfAdams}{\AERstudentthesisSupervisor}{\AERstudentthesisThesisDate}%
+\AERstudentthesisTitlePageCustomSemesterThesis{\AERstudentthesisGermanTitle}{\AERstudentthesisEnglishTitle}{\AERstudentthesisAuthorName}{}{\AERstudentthesisSupervisor}{}{\AERstudentthesisThesisDate}%
+%
+% Abstract
+% --------
+\include{source/abstract}%
+%
+% Content
+% -------
+\AERstudentthesisPrintTableOfContents%
+%
+% Listings
+% ----------
+\AERstudentthesisPrintListOfFigures
+\AERstudentthesisPrintListOfTables
+%
+% Acronyms
+% --------
+\AERprintAcronyms
+%
+% Nomenclature
+% ------------
+\include{source/nomenclature}
+\AERprintNomenclature
+%
+%
+\mainmatter%
+% Paragraph spacing: gap between paragraphs, no indent. The acronym and nomenclature pages
+% reset \parskip to 0 (AERlatex.cls:419, 431). The heading spacings are the template values
+% (AERlatex.cls:6054-6057) minus the same gap, so headings keep their original spacing.
+\newlength{\thesisparskip}\setlength{\thesisparskip}{0.75em}%
+\newlength{\chapbefore}\setlength{\chapbefore}{\glueexpr 50pt plus 4pt minus 2pt - \thesisparskip\relax}%
+\newlength{\chapafter}\setlength{\chapafter}{\glueexpr 40pt plus 2pt minus 2pt - \thesisparskip\relax}%
+\newlength{\secbefore}\setlength{\secbefore}{\glueexpr 30pt plus 4pt minus 2pt - \thesisparskip\relax}%
+\newlength{\secafter}\setlength{\secafter}{\glueexpr 16pt plus 2pt minus 2pt - \thesisparskip\relax}%
+\newlength{\subsecbefore}\setlength{\subsecbefore}{\glueexpr 26pt plus 4pt minus 2pt - \thesisparskip\relax}%
+\newlength{\subsecafter}\setlength{\subsecafter}{\glueexpr 14pt plus 2pt minus 2pt - \thesisparskip\relax}%
+\newlength{\subsubsecbefore}\setlength{\subsubsecbefore}{\glueexpr 20pt plus 4pt minus 2pt - \thesisparskip\relax}%
+\newlength{\subsubsecafter}\setlength{\subsubsecafter}{\glueexpr 6pt plus 2pt minus 2pt - \thesisparskip\relax}%
+\setlength{\parindent}{0pt}%
+\setlength{\parskip}{\glueexpr\thesisparskip + 0pt plus 0.1em minus 0.1em\relax}%
+\titlespacing*\chapter{0pt}{\chapbefore}{\chapafter}%
+\titlespacing*\section{0pt}{\secbefore}{\secafter}%
+\titlespacing*\subsection{0pt}{\subsecbefore}{\subsecafter}%
+\titlespacing*\subsubsection{0pt}{\subsubsecbefore}{\subsubsecafter}%
+%
+% Chapters
+% --------
+\include{source/chapter01}%
+\include{source/chapter02}%
+\include{source/chapter03}%
+\include{source/chapter04}%
+\include{source/chapter05}%
+\include{source/chapter06}%
+\include{source/chapter07}%
+%
+% Appendix
+% --------
+\appendix%
+\crefalias{chapter}{appendix}%
+\include{source/appendix}%
+%
+%
+\backmatter
+%
+% References
+% ----------
+\AERstudentthesisPrintBibliography
+
+%
+%
+\end{document}%
+%
+%

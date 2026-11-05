@@ -1,0 +1,43 @@
+GPU: 10 runs, common grid 0 to 1.68 s (last output per run 1.689676 to 1.699394 s)
+CPU: 10 runs, common grid 0 to 1.69 s (last output per run 1.693593 to 1.699926 s)
+S12: 10 runs, common grid 0 to 1.69 s (last output per run 1.690056 to 1.700083 s)
+S11: 10 runs, common grid 0 to 1.69 s (last output per run 1.694570 to 1.700123 s)
+written: figures/sim12_restart_energy.pdf
+  S2_r8: 19 energy values, last t = 1.634410 s; restart: 9 values, first t = 0.910214 s, last t = 1.634250 s
+written: figures/sim12_spread.pdf
+written: figures/sim12_centroid.pdf
+written: figures/sim11_spread.pdf
+written: figures/sim11_energy.pdf
+written: figures/sim12_energy.pdf
+written: figures/sycl_energy_all.pdf
+written: figures/sim11_restart_energy.pdf
+written: figures/mean_std_band.pdf
+written: figures/beat_speed.pdf
+
+Forward displacement (mean and std over ten runs, mm)
+t [s]               SYCL, GPU               SYCL, CPU          SPHinXsim, 1:2          SPHinXsim, 1:1
+ 0.25     -0.523 +-   0.341        -0.600 +-   0.418        -1.267 +-   0.302        -1.576 +-   0.959   
+ 0.50      1.226 +-   1.267         1.117 +-   1.471        -0.323 +-   1.740        -3.195 +-   3.540   
+ 0.75      4.478 +-   2.297         4.586 +-   3.016         2.157 +-   2.604        -3.649 +-   7.015   
+ 1.00      8.304 +-   2.760         8.857 +-   4.736         5.410 +-   3.638        -4.452 +-  10.995   
+ 1.25     12.684 +-   4.156        12.972 +-   6.086         9.049 +-   4.904        -6.551 +-  15.277   
+ 1.50     18.329 +-   5.612        18.093 +-   8.302        13.608 +-   6.269        -9.838 +-  20.034   
+ 1.69                       -     22.477 +-   9.982        17.795 +-   7.505       -12.604 +-  24.245   
+
+Beat-averaged forward speed (mean and std over ten runs, mm/s)
+t [s]               SYCL, GPU               SYCL, CPU          SPHinXsim, 1:2          SPHinXsim, 1:1
+ 0.12     -2.150 +-   1.310        -2.489 +-   1.585        -5.021 +-   1.146        -6.147 +-   3.674   
+ 0.25      1.406 +-   2.395         1.040 +-   3.061        -2.850 +-   3.387        -8.368 +-   7.645   
+ 0.50      9.982 +-   5.516        10.309 +-   5.750         7.673 +-   5.904        -3.366 +-  12.131   
+ 0.75     13.925 +-   4.154        15.673 +-   7.263        10.973 +-   5.440        -1.657 +-  14.647   
+ 1.00     14.953 +-   6.631        15.450 +-   6.949        12.857 +-   6.002        -5.555 +-  16.528   
+ 1.25     19.875 +-   7.893        17.046 +-   9.034        15.718 +-   6.654       -10.709 +-  18.532   
+ 1.50     23.538 +-   7.680        21.137 +-   9.033        19.332 +-   6.236       -13.246 +-  20.782   
+
+Peak of the mean beat-averaged speed (largest value of the mean curve):
+         SYCL, GPU: 25.189 mm/s at t = 1.56 s (std there 8.093); last value 25.189 mm/s at t = 1.56 s
+         SYCL, CPU: 21.840 mm/s at t = 1.57 s (std there 9.233); last value 21.840 mm/s at t = 1.57 s
+    SPHinXsim, 1:2: 20.266 mm/s at t = 1.57 s (std there 6.706); last value 20.266 mm/s at t = 1.57 s
+    SPHinXsim, 1:1: -1.318 mm/s at t = 0.70 s (std there 14.165); last value -13.643 mm/s at t = 1.57 s
+
+std uses ddof = 1 (sample standard deviation over ten runs).

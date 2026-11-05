@@ -1,0 +1,94 @@
+% !TeX root = ../main.tex
+% !TeX spellcheck = en_GB
+\chapter{Configuration of the fish case}\label{app:json}%
+This appendix lists the configuration file \texttt{fish.json} for the SPHinXsim case, as used in the
+runs of \cref{ch:results}.
+The file is taken from the \texttt{project/\allowbreak simulation/\allowbreak 2d\_cases} folder in
+SPHinXsim-Projects commit \texttt{3f08ed3b}.
+The outlines of the fish body, the two muscle regions and the bone are read from the data files
+\texttt{fish\_\allowbreak outline.dat}, \texttt{muscle\_\allowbreak upper.dat},
+\texttt{muscle\_\allowbreak lower.dat} and \texttt{bone.dat} in the same folder; these files are not
+reproduced here.
+The entry \texttt{start\_time} of the active strain is the time constant $\tau$ of
+\cref{eq:active_wave}.
+For a restarted run, \texttt{restore\_step} is set to 1000.
+
+\lstinputlisting[basicstyle=\ttfamily\scriptsize, breaklines=true, columns=fullflexible,
+  keepspaces=true, frame=single, numbers=left, numberstyle=\tiny]{source/fish.json}
+%
+\chapter{Toolchain and run commands}\label{app:setup}%
+
+\section{Code state}\label{app:setup_code}%
+\begin{table}[htbp]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.3}
+  \caption{Code state of the runs.}\label{tab:app_code}
+  \vspace{0.5em}
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{3.6cm}|>{\raggedright\arraybackslash}p{4.4cm}%
+                  |>{\raggedright\arraybackslash}p{5.4cm}|}
+    \hline
+    \textbf{Case} & \textbf{Repository} & \textbf{Commit} \\ \hline
+    SYCL case & SPHinXsys & \texttt{1612330e4} \\[0.6em] \hline
+    SPHinXsim case & SPHinXsim-Projects & \texttt{3f08ed3b}, with the engine at \texttt{f16f881c}
+      \\[0.6em] \hline
+    Fish and water at the same spacing (\cref{sec:res_one_to_one}) & SPHinXsim-Projects & \texttt{5d076723}, with the
+      engine at \texttt{84fb5b47} \\[0.6em] \hline
+  \end{tabular}
+\end{table}
+
+\section{Builds}\label{app:setup_builds}%
+The computer is described in \cref{sec:res_setup}.
+The SYCL case was built with the Intel oneAPI DPC++ compiler 2025.2.2 in release mode,
+with device code for the NVIDIA \ac{GPU} (CUDA backend, target \texttt{nvptx64-nvidia-cuda}) and
+for the \ac{CPU} (OpenCL runtime, target \texttt{spir64}).
+The build without SYCL uses GCC 13.3.0 in release mode with double precision.
+Both builds are made from the same case source, in two build folders of the SPHinXsys repository:
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize, breaklines=true, columns=fullflexible, frame=single]
+cd ~/sphinxsys && git checkout --detach 1612330e4
+source /opt/intel/oneapi/setvars.sh
+cd build_sycl  # SPHINXSYS_USE_SYCL=ON, SPHINXSYS_SYCL_TARGETS=nvptx64-nvidia-cuda,spir64, Release
+cmake --build . --target test_2d_flow_stream_around_fish_sycl -j3
+cd ../build    # SPHINXSYS_USE_SYCL=OFF, SPHINXSYS_USE_FLOAT=OFF, Release
+cmake --build . --target test_2d_flow_stream_around_fish_sycl -j3
+\end{lstlisting}
+
+The SPHinXsim case was built with GCC 13.3.0 in release mode, with the tests of SPHinXsys
+switched off:
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize, breaklines=true, columns=fullflexible, frame=single]
+cd ~/SPHinXsim-Projects && git checkout --detach 3f08ed3b
+cmake -S . -B build-integrated -DCMAKE_BUILD_TYPE=Release -DSPHINXSYS_BUILD_TESTS=OFF
+cmake --build build-integrated -j3
+\end{lstlisting}
+
+\section{Run commands}\label{app:setup_runs}%
+The SYCL case is started from an empty run folder.
+The device is chosen with \texttt{ONEAPI\_\allowbreak DEVICE\_\allowbreak SELECTOR}, and the same executable runs on both
+devices.
+A restart reads the restart file of step~1000, copied into the \texttt{restart} folder of the new
+run, and the run on one processor core is bound to that core with \texttt{taskset}:
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize, breaklines=true, columns=fullflexible, frame=single]
+BIN=~/sphinxsys/build_sycl/tests/tests_sycl/2d_examples/test_2d_flow_stream_around_fish_sycl/bin/test_2d_flow_stream_around_fish_sycl
+export SYCL_CACHE_PERSISTENT=1
+ONEAPI_DEVICE_SELECTOR=cuda:gpu   $BIN                       # GPU, continuous
+ONEAPI_DEVICE_SELECTOR=opencl:cpu $BIN                       # CPU, continuous
+ONEAPI_DEVICE_SELECTOR=cuda:gpu   $BIN --restart_step=1000   # GPU, restart
+BIN_H=~/sphinxsys/build/tests/tests_sycl/2d_examples/test_2d_flow_stream_around_fish_sycl/bin/test_2d_flow_stream_around_fish_sycl
+taskset -c 23 $BIN_H                                         # without SYCL, one core
+\end{lstlisting}
+
+The SPHinXsim case reads its configuration file and the outline files from the folder
+\texttt{input} next to the executable.
+A restart uses the same command after \texttt{restore\_step} is set to 1000 in the configuration
+file, and the run on one processor core is again bound with \texttt{taskset}:
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize, breaklines=true, columns=fullflexible, frame=single]
+cd ~/SPHinXsim-Projects/build-integrated/tests/test_simulation/test_2d_simulation/bin
+cp ~/SPHinXsim-Projects/project/simulation/2d_cases/{fish.json,*.dat} input/
+./test_2d_simulation --json input/fish.json               # continuous
+sed -i 's/"restore_step": 0/"restore_step": 1000/' input/fish.json
+./test_2d_simulation --json input/fish.json               # restart from step 1000
+taskset -c 0 ./test_2d_simulation --json input/fish.json  # one core
+\end{lstlisting}
+The scripts that ran all cases, archived the results and produced the tables and figures for
+\cref{ch:results} are kept in the repository for this report.
+%

@@ -1,0 +1,196 @@
+% ===== source/chapter01.tex =====
+\chapter{Introduction}\label{ch:intro}%
+\acresetall%
+% =====================================================================
+\section{Motivation}\label{sec:intro_motivation}%
+% =====================================================================
+Many natural and engineering systems involve \ac{FSI} with flexible structures that undergo large
+deformations, such as flying and swimming animals, energy harvesters and prosthetic heart valves
+\cite{zhang2021multi}.
+A swimming fish is a typical example.
+Its muscles deform the body; the deforming body sets the surrounding water in motion. 
+The forces of the water act back on the body and determine how it moves.
+A numerical study of such a problem is demanding, since the flow and the body's large deformation
+must be computed together across an interface that moves with the body.
+
+In \ac{SPH}, both the fluid and the solid are discretised with particles, and both sets of governing
+equations are solved in one Lagrangian framework.
+The coupling at the interface then follows from the interaction between fluid and solid particles,
+rather than from a partitioned coupling of two different methods \cite{han2018sph}.
+Fluid and structure, however, do not have to share one resolution.
+A thin structure may need a finer particle spacing than the fluid, and a structure with a high
+Poisson's ratio may need a smaller time step, so the multi-resolution method uses separate
+smoothing lengths and time steps for the two \cite{zhang2021multi}.
+The fish case in this work is built on this method (\cref{sec:fsi,sec:time_integration}).
+
+The cost of such a simulation grows quickly with resolution because finer particle spacing
+increases both the number of particles and the number of time steps.
+For this reason, the simulation code should be able to run on a \ac{GPU}, which processes
+particles in parallel, and a long run should be able to resume from a saved state after an
+interruption rather than starting again.
+The effort of setting up a case is also important.
+If a case is defined by a configuration file rather than a dedicated program, its parameters,
+bodies and boundaries can be changed without programming, as long as the simulation code provides
+the required models.
+
+This work considers a two-dimensional fish with a body length of \SI{0.2}{\metre} that swims in
+still water.
+The body consists of muscle, tissue and bone, and it is driven only by an active strain in the
+muscle, which contracts the two sides of the body alternately in a wave that travels from the head
+to the tail (\cref{sec:fish_model}).
+The water fills a rectangular domain whose four edges are open boundaries, and the water and the
+fish start at rest.
+No flow is imposed at the boundaries, so the free-stream speed $U_\infty$, the speed of the
+undisturbed water far from the fish, is zero, and every motion of the water and of the fish results
+from the deformation of the body.
+The case is implemented in SPHinXsys and in SPHinXsim, which are introduced in
+\cref{sec:intro_frameworks}.
+%
+% =====================================================================
+\section{SPHinXsys and SPHinXsim}\label{sec:intro_frameworks}%
+% =====================================================================
+SPHinXsys is an open-source C++ library for \ac{SPH}, developed at the Technical University of
+Munich, whose name is formed from Smoothed Particle Hydrodynamics for industrial compleX systems.
+It models fluids, solids, their interactions and additional physics within a single
+multi-resolution \ac{SPH} framework \cite{zhang2020sphinxsys}.
+A simulation in SPHinXsys is a C++ main program written for the case, which assembles it from the
+library's classes.
+In addition to its original classes, which run on the \ac{CPU}, the library includes
+computing-kernel classes based on SYCL, an open standard for heterogeneous programming in C++
+\cite{khronos2026sycl}, so that the same code runs on the \ac{CPU} and on a \ac{GPU}.
+The fish case written in this form is referred to as the SYCL case (\cref{ch:sycl}).
+
+SPHinXsim builds simulations on SPHinXsys from a single configuration file in the \ac{JSON} format
+\cite{sphinxsim2026}.
+Its engine, a C++ program, reads the file and assembles the simulation from it, and optional Python
+and natural-language interfaces work on the same file.
+Models that the engine does not yet provide are developed as projects in a separate repository,
+SPHinXsim-Projects \cite{sphinxsimprojects2026}, before they are moved into the engine.
+The fish case is such a project and is referred to as the SPHinXsim case (\cref{ch:sim}).
+
+Both cases build on the computing-kernel classes of SPHinXsys and share the numerical method of
+\cref{ch:theory}.
+They are, however, set up independently and differ in several details
+(\cref{sec:sim_differences}).
+%
+% =====================================================================
+\section{Starting point of this work}\label{sec:intro_start}%
+% =====================================================================
+This work starts from the fish case in the SPHinXsys test suite, written by Yaru Ren and
+Xiangyu Hu using the library's original classes, which run only on the \ac{CPU}.
+The case no longer ran correctly with the current version of the library, so it was first
+restored to a working state.
+
+To detect such failures in future, an automatic regression test was added to the case, following
+the method used throughout the library \cite{zhang2024automated}.
+A reference database is built from ten runs of the case, and each new run compares the total
+mechanical energy of the water with that of the reference by dynamic time warping, a measure of how
+similar two curves are.
+A change to the library that shifts this energy curve beyond the scatter of the reference runs is
+therefore detected during testing.
+A restart capability was added as well.
+The state of all particles is written to a restart file every 500 advection steps, and a run can be
+continued from any of these files (\cref{ch:restart}).
+
+Since the original classes cannot run on a \ac{GPU}, the case was then ported to the
+computing-kernel classes, resulting in the SYCL case (\cref{ch:sycl}).
+Subsequently, the same case was built in SPHinXsim (\cref{ch:sim}).
+%
+% =====================================================================
+\section{Objectives and contributions}\label{sec:intro_objectives}%
+% =====================================================================
+The aim of this work is to provide the fish case from \cref{sec:intro_motivation} in SPHinXsys and
+SPHinXsim and to examine both implementations through repeated runs.
+In SPHinXsys, the case is to run with the same code on a \ac{GPU} and on the \ac{CPU} and to give
+consistent results on both devices.
+In SPHinXsim, the case is to be defined by a configuration file, and models that the engine does
+not yet provide are added as project files.
+Both cases are to support a restart that reproduces the continuous run
+(\cref{sec:restart_requirements}).
+\Cref{ch:results} compares the SYCL case on the \ac{GPU} and the \ac{CPU}, including computing
+times, the SPHinXsim case with the SYCL case, and restarted runs versus continuous runs.
+
+\Cref{tab:contributions} lists the contributions of this work.
+It also lists the changes by Xiangyu~Hu that the report describes, since they are part of the 
+code used here (\cref{app:setup}).
+
+\begin{table}[htbp]%
+  \centering%
+  \small%
+  \renewcommand{\arraystretch}{1.3}%
+  \caption{Changes to the code used in this work, grouped by author. Numbers with \# are pull
+  requests, and entries in typewriter font are commits.}%
+  \label{tab:contributions}%
+  \vspace{0.5em}%
+  \begin{tabular}{>{\raggedright\arraybackslash}p{0.20\textwidth}
+                  >{\raggedright\arraybackslash}p{0.13\textwidth}
+                  >{\raggedright\arraybackslash}p{0.46\textwidth}
+                  >{\raggedright\arraybackslash}p{0.07\textwidth}}
+    \hline
+    Repository & PR / commit & Description & Section \\
+    \hline
+    \multicolumn{4}{l}{\textbf{Pruthvik~Arasikere~Mallikarjuna}} \\[0.6em]
+    SPHinXsys & \#1059 & Regression test and restart capability of the \ac{CPU} fish case
+      & \ref{sec:intro_start} \\[0.6em]
+    SPHinXsys & \#1081 & Port of the fish case to the computing-kernel classes, including the
+      composite solid and the active-strain model & \ref{sec:sycl_port} \\[0.6em]
+    SPHinXsys & \#1084 & Restart of the SYCL case & \ref{sec:restart_sycl} \\[0.6em]
+    SPHinXsys & \#1126 & Density summation scaled by its initial average; restore of the
+      variables missing after a restart & \ref{sec:sycl_problems},\newline\ref{sec:restart_sycl}
+      \\[0.6em]
+    SPHinXsys & \#1128 & Numerical damping with the largest sound speed of the composite solid
+      in the SYCL case & \ref{sec:solid_damping} \\[0.6em]
+    SPHinXsim & \#97, \#174 & Fish case with the composite solid, the active-strain model and the
+      material regions from polygons; set-up of the composite solid in the solid builder
+      & \ref{sec:sim_material} \\[0.6em]
+    SPHinXsim & \#152 & Fluid--structure coupling on named relations; fix of the solid contact
+      update & \ref{sec:sim_fsi} \\[0.6em]
+    SPHinXsim & \#176 & Restart of fluid flows (first version, without open boundaries) & 
+    \ref{sec:restart_sim} \\[0.6em]
+    SPHinXsim & \#205 & Smoothing-length and spacing ratios per body; named shape for the level
+      set of the relaxation & \ref{sec:sim_case} \\[0.6em]
+    SPHinXsim-Projects & \#3 & Open boundaries as four bidirectional buffers
+      & \ref{sec:sim_boundaries} \\[0.6em]
+    SPHinXsim-Projects & \#7 & Numerical damping with the largest sound speed of the composite
+      solid in the SPHinXsim case & \ref{sec:solid_damping} \\[0.6em]
+    SPHinXsim-Projects & \#8 & Fish at half the particle spacing of the water, kept on the lattice
+      & \ref{sec:sim_case} \\[0.6em]
+    \hline
+    \multicolumn{4}{l}{\textbf{Pruthvik~Arasikere~Mallikarjuna and Xiangyu~Hu}} \\[0.6em]
+    SPHinXsys & \#1115 & Body parts rebuilt from the restored bit mask after a restart
+      & \ref{sec:restart_problems} \\[0.6em]
+    SPHinXsim & \#193 & Restore of fluid flows with open boundaries after a restart
+      & \ref{sec:restart_sim} \\[0.6em]
+    \hline
+    \multicolumn{4}{l}{\textbf{Xiangyu~Hu}} \\[0.6em]
+    SPHinXsys & \texttt{2f0d120b8} & Compression of the fluid integrated instead of the density
+      & \ref{sec:fluid_equations} \\[0.6em]
+    SPHinXsys & \#1092, \#1120 & Particle groups and body parts marked by bit masks
+      & \ref{sec:restart_problems} \\[0.6em]
+    SPHinXsim & \#188 & Body parts marked by bit masks & \ref{sec:restart_sim}
+      \\[0.6em]
+    SPHinXsim & \texttt{f92b49e} & Forces on the fish as post-interactions of the fluid steps
+      & \ref{sec:sim_fsi} \\[0.6em]
+    SPHinXsim-Projects & \texttt{25faf9d1}, \texttt{9579a1ef} & Fish case as a project, with the
+      material set-up as a project function; material index set with the local parameters
+      & \ref{sec:sim_framework},\newline\ref{sec:sim_material} \\
+    \hline
+  \end{tabular}%
+\end{table}%
+%
+% =====================================================================
+\section{Structure of the report}\label{sec:intro_structure}%
+% =====================================================================
+\Cref{ch:theory} describes the numerical method common to both cases, namely the \ac{SPH}
+discretisation of the fluid and the solid, the fish body with its active muscle, the
+fluid--structure coupling, the time integration and the open boundaries.
+The SYCL case is the subject of \cref{ch:sycl}, which explains how SPHinXsys runs one code on
+different devices and how the fish case was ported to the computing-kernel classes.
+\Cref{ch:sim} sets up the same case in SPHinXsim, from the configuration file and project files
+to the choice of open boundaries, and concludes with the differences between the two cases.
+The restart of both cases, its requirements and the problems encountered during its development
+are treated in \cref{ch:restart}.
+\Cref{ch:results} presents the results of the runs, and \cref{ch:conclusion} summarises them and
+draws the conclusions.
+The full configuration file for the SPHinXsim case, along with the toolchain and run commands, is
+given in \cref{app:json,app:setup}.

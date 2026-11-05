@@ -1,0 +1,66 @@
+% !TeX spellcheck = en_GB
+% ===== source/chapter07.tex =====
+\chapter{Conclusion}\label{ch:conclusion}%
+The aims of \cref{sec:intro_objectives} were a fish case that runs with one code on a \ac{GPU} and
+on a \ac{CPU}, the same case defined by a configuration file and, for both cases, a restart that
+reproduces the continuous run.
+
+One SYCL executable produces the same physical results on the \ac{GPU} and the \ac{CPU}, within
+the run-to-run spread.
+The mean energy of the water differs by 1.5\,\% between the devices, and the mean forward
+displacement of the fish by 0.4~mm, both far less than the differences between runs on a single
+device. The choice of the device, therefore, affects only the run time.
+The \ac{GPU} reduces the total wall time by a factor of 6.6 (\cref{tab:res_times}), and the
+\ac{CPU} remains available without any changes to the code.
+
+On one processor core, the restart restores the complete state of both cases.
+In these runs, the restarted run agrees with its continuous run in all nine digits of the energy output, at
+the restart step and 100 advection steps later
+(\cref{tab:res_restart_exact,tab:res_restart_exact_sim}), whereas a missing or incorrectly restored
+variable would change the energy within these 100 steps.
+In the SYCL case, two continuous runs on one core are identical, so this agreement can only come
+from the restart.
+In the runs on the \ac{GPU} or on several \ac{CPU} threads, a restarted run deviates from its
+continuous run at most as much as two continuous runs deviate from each other, although in one of
+the ten SPHinXsim pairs the energies already differed by $5.5 \times 10^{-6}$ at the restart step.
+A long run can therefore be interrupted and continued, and the continued run is one more
+repetition of the case.
+
+The SPHinXsim case is defined by a configuration file and a few project files, and it was set up
+independently of the SYCL case.
+It shows the same behaviour as the SYCL case.
+The fish bends in the same way, as the equal amplitude of its lateral oscillation indicates, and it
+swims forward in all ten runs.
+Its mean forward displacement is 22 to 23\,\% smaller and the mean energy of the water 4 to 5\,\%
+lower, both within the run-to-run spread.
+The two cases differ in several details of the set-up and the numerical treatment
+(\cref{tab:sim_differences}), and the runs cannot separate their effects.
+
+The size of the run-to-run scatter is set mainly by the case, not by the code or the device.
+It is similar in both codes, in single and in double precision.
+The SPHinXsim runs start from different initial particles (\cref{sec:sim_case}), yet they scatter
+no more than the SYCL runs, which all start from the same lattice.
+This indicates that the flow around the undulating body amplifies any small difference.
+At the end of the runs, the standard deviation of the forward displacement is about a third of its
+mean or more (\cref{fig:res_spread,fig:res_spread_sim}).
+The mean energy of the water over a run, by contrast, lies within about 7\,\% of the average over
+the ten runs (\cref{tab:res_runs_all,tab:res_runs_sim}).
+A single run is therefore one sample of the case.
+For comparing single runs, as in the regression test of \cref{sec:intro_start}, the energy of the
+water is the more suitable quantity, whereas the displacement is meaningful only as a mean over
+several runs.
+
+The fish is still accelerating at the end of the simulated time.
+Its forward speed, averaged over one tail beat, rises to between 20 and 25~mm/s by the end of the
+runs (\cref{fig:res_beat_speed}).
+The displacements of about a tenth of the body length therefore describe the start of the
+swimming motion, not swimming at a constant speed.
+
+Of the two SPHinXsim set-ups, only the one with the fish at half the water spacing gives consistent
+forward swimming.
+With fish and water at the same spacing, the fish moves backwards in eight of ten runs
+(\cref{sec:res_one_to_one}).
+This variant also differs in the relaxation of the fish and in the level set of the water, so its
+behaviour cannot be attributed to the spacing alone.
+
+Both implementations of the fish case run and restart, and they show the same behaviour.

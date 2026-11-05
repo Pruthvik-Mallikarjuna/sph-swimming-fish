@@ -1,0 +1,847 @@
+% !TeX spellcheck = en_GB
+% ===== source/chapter02.tex =====
+\chapter[Smoothed particle hydrodynamics and physical models]{Smoothed particle hydrodynamics\\ and physical models}\label{ch:theory}%
+This chapter describes the numerical method behind the fish simulations in this work.
+Two implementations of the same fish case are used: the SYCL case in SPHinXsys (\cref{ch:sycl}) and
+the SPHinXsim case (\cref{ch:sim}).
+A method shared by both cases is described only once, and differences in its implementation are
+pointed out where they occur.
+The chapter starts with the basic \ac{SPH} approximation and then moves on to the fluid, the elastic
+fish body with its active muscle, and the coupling between the two.
+The time integration and the open boundaries are covered at the end.
+\section{Basics of smoothed particle hydrodynamics}\label{sec:sph_basics}%
+% =====================================================================
+% 2.1 Basics of smoothed particle hydrodynamics
+% =====================================================================
+\ac{SPH} represents a continuum using particles rather than a mesh.
+Each particle carries properties such as mass, position and velocity, and moves with the material.
+The method was first proposed for astrophysical problems and has since been extended to fluid flows,
+solid mechanics and \ac{FSI} \cite{zhang2023lagrangian}.
+Since the particles are not connected by a mesh, large deformations and moving interfaces can be handled without remeshing.
+This makes \ac{SPH} well suited to a deforming body that swims through a surrounding fluid.
+All simulations in this work use SPHinXsys (\cref{sec:intro_frameworks}), and the formulation below follows its implementation.
+%
+\subsection{Kernel and particle approximation}\label{sec:sph_approx}%
+The starting point of \ac{SPH} is a smoothing integral \cite{zhang2022sph}.
+A field $f$ at a position $\vec{r}$ is written as a weighted average of its values in a small neighbourhood around $\vec{r}$,
+\begin{equation}
+  f(\vec{r}) \approx \int_{\Omega} f(\vec{r}')\, W(\vec{r}-\vec{r}', h)\,\dif V' ,
+  \label{eq:kernel_integral}
+\end{equation}
+where the integral runs over the kernel support $\Omega$.
+The weighting function $W$ is called the kernel.
+It is non-zero only within a short distance of $\vec{r}$, it depends only on that distance, and it integrates to one.
+The kernel takes the place of the Dirac delta function in the exact identity
+$f(\vec{r}) = \int_{\Omega} f(\vec{r}')\,\delta(\vec{r}-\vec{r}')\,\dif V'$, and this smoothing step is the
+first source of error in \ac{SPH} \cite{wang2024fourth}.
+
+For particles, the integral is replaced by a sum over the neighbours $j$ that lie within the kernel support of particle $i$,
+\begin{equation}
+  f_i \approx \sum_j V_j\, f_j\, W_{ij}, \qquad V_j = \frac{m_j}{\rho_j} .
+  \label{eq:particle_approx}
+\end{equation}
+Each neighbour, with mass $m_j$ and density $\rho_j$, contributes its value weighted by its volume $V_j$ and by the 
+kernel $W_{ij}$ at the distance between the two particles.
+With $f = \rho$, the density of a particle follows directly from the masses of its neighbours,
+\begin{equation}
+  \rho_i = \sum_j m_j\, W_{ij} .
+  \label{eq:density_summation}
+\end{equation}
+This density summation is used again in \cref{sec:fluid_corrections}.
+%
+\subsection{Gradient approximation}\label{sec:sph_gradient}%
+Gradients are handled the same way, except that the derivative is moved from the field onto the kernel,
+\begin{equation}
+  \nabla f_i \approx \sum_j V_j\, f_j\, \nabla_i W_{ij},
+  \qquad
+  \nabla_i W_{ij} = \pdiff{W}{r_{ij}}\,\vec{e}_{ij},
+  \qquad
+  \vec{e}_{ij} = \frac{\vec{r}_{ij}}{r_{ij}},
+  \quad
+  \vec{r}_{ij} = \vec{r}_i - \vec{r}_j ,
+  \label{eq:grad_raw}
+\end{equation}
+where $r_{ij}$ is the distance between particles $i$ and $j$ and $\vec{e}_{ij}$ is the unit vector
+pointing from $j$ to $i$, so that $\nabla_i W_{ij}$ is the gradient with respect to the position of particle $i$.
+This is the convention used in SPHinXsys and is applied to all equations in this work.
+Several of the cited papers report the same sums with opposite signs because their kernel
+gradient is taken with respect to the neighbour position or their $\vec{e}_{ij}$ points from $i$
+to $j$, so signs should be compared with care.
+
+The raw form \cref{eq:grad_raw} is rarely used as it is.
+In practice, one of two variants is taken, depending on the purpose \cite{zhang2022sph}.
+
+The difference form
+\begin{equation}
+  \nabla f_i \approx -\sum_j V_j \left(f_i - f_j\right)\nabla_i W_{ij}
+  \label{eq:grad_strong}
+\end{equation}
+subtracts the value at particle $i$.
+It is preferred when the local variation of a field is needed, for example for a velocity gradient.
+
+The sum form
+\begin{equation}
+  \nabla f_i \approx \sum_j V_j \left(f_i + f_j\right)\nabla_i W_{ij}
+  \label{eq:grad_weak}
+\end{equation}
+is used in the conservation equations.
+Swapping $i$ and $j$ changes the sign of the kernel gradient, so in the sum form the force of
+particle $i$ on $j$ is equal and opposite to the force of $j$ on $i$.
+The total momentum of the particles is therefore conserved.
+%
+\subsection{Kernel gradient correction}\label{sec:sph_correction}%
+These sums are only accurate when a particle has a full set of roughly evenly spaced neighbours.
+Close to a boundary, or when the particles are disordered, the consistency conditions
+\begin{equation}
+  \sum_j V_j\,\nabla_i W_{ij} = \vec{0},
+  \qquad
+  -\sum_j V_j\,\vec{r}_{ij}\otimes\nabla_i W_{ij} = \mat{I}
+  \label{eq:consistency}
+\end{equation}
+no longer hold, where $\mat{I}$ is the identity matrix and $\otimes$ is the outer product.
+A common remedy is to multiply the kernel gradient by a correction matrix
+\begin{equation}
+  \mat{B}_i = \left(-\sum_j V_j\,\vec{r}_{ij}\otimes\nabla_i W_{ij}\right)^{-1},
+  \label{eq:correction}
+\end{equation}
+which is built from the neighbourhood of particle $i$ and restores first-order consistency
+\cite{zhang2022sph,wang2024fourth}.
+For a complete and regular neighbourhood, $\mat{B}_i$ is close to the identity matrix.
+In the code, the inverse is computed using a small Tikhonov regularisation, ensuring it remains
+finite when the matrix is nearly singular.
+Later sections state where the correction is used.
+%
+\subsection{Kernel function}\label{sec:sph_kernel}%
+SPHinXsys uses the Wendland C2 kernel by default \cite{wendland1995piecewise}.
+In two dimensions, it is implemented as
+\begin{equation}
+  W(q,h) = \frac{7}{4\pi h^2}
+  \begin{cases}
+    \left(1-\dfrac{q}{2}\right)^4(1+2q), & 0 \le q \le 2,\\[4pt]
+    0, & q > 2,
+  \end{cases}
+  \label{eq:wendland}
+\end{equation}
+where $q = r/h$ is the distance $r$ between two particles divided by the smoothing length.
+The support of the kernel therefore reaches up to $2h$, as shown in \cref{fig:wendland}.
+
+\begin{figure}[htbp]%
+    \centering%
+    \includegraphics[width=0.6\textwidth]{figures/wendland_kernel.pdf}%
+    \caption{Two-dimensional Wendland C2 kernel and its radial derivative, scaled with the smoothing length $h$. 
+    The support ends at $q=2$.}%
+    \label{fig:wendland}%
+\end{figure}%
+
+The kernel is widely used because its support is moderate and it does not suffer from the pairing
+instability, in which particles start to clump together in pairs \cite{wang2024fourth}.
+By default, SPHinXsys sets the smoothing length to 1.3 times the particle spacing, $h = 1.3\,\Delta x$.
+A body can also be given its own spacing and ratio.
+Both cases use this option for the fish body, which is resolved with half the water's particle
+spacing.
+%
+% =====================================================================
+\section{Weakly compressible fluid}\label{sec:fluid}%
+% =====================================================================
+The water is modelled as a viscous fluid that is allowed to compress slightly.
+This section gives the governing equations, their discretisation with a Riemann solver in SPHinXsys and the viscous force.
+% 
+\subsection{Governing equations}\label{sec:fluid_equations}%
+In Lagrangian form, conservation of mass and momentum reads \cite{zhang2020dual}
+\begin{equation}
+  \Ddiff{\rho}{t} = -\rho\, \nabla \cdot \vec{v},
+  \qquad
+  \Ddiff{\vec{v}}{t} = -\frac{1}{\rho}\nabla p + \frac{\eta}{\rho}\nabla^{2}\vec{v} + \vec{g},
+  \label{eq:fluid_governing}
+\end{equation}
+where $\rho$ is the density, $\vec{v}$ the velocity, $p$ the pressure, $\eta$ the dynamic viscosity and $\vec{g}$ a body force
+per unit mass, which is zero in this work. The material derivative $\mathrm{D}/\mathrm{D}t$ is the rate of change seen by a particle that moves with the flow.
+
+Real water is nearly incompressible, and its speed of sound is far higher than any velocity in the flow.
+Resolving those fast pressure waves would force a much smaller time step.
+SPHinXsys therefore treats the water as slightly compressible and closes the equations with an artificial equation of state,
+\begin{equation}
+  p = c_0^{2}\left(\rho - \rho_0\right),
+  \label{eq:eos}
+\end{equation}
+where $\rho_0$ is the reference density.
+The artificial sound speed $c_0$ is chosen far below the real one, but still about ten times larger than the largest expected flow speed.
+The Mach number then remains below 0.1, and the density changes by only about \SI{1}{\percent} \cite{zhang2020dual}.
+Both fish cases use $c_0 = \SI{10}{\metre\per\second}$, ten times a reference speed of
+\SI{1}{\metre\per\second}, and the largest flow speed reached in the runs is reported in \cref{ch:results}.
+The fluid parameters of both cases are given in \cref{sec:sim_case}.
+%
+\subsection{Riemann-based discretisation}\label{sec:fluid_riemann}%
+Following \cite{zhang2020dual,zhang2022sph}, the continuity and momentum equations are discretised as
+\begin{equation}
+  \Ddiff{\rho_i}{t} = 2\rho_i \sum_j V_j \left(\vec{v}_i - \vec{v}^{*}\right) \cdot \nabla_i W_{ij},
+  \qquad
+  \Ddiff{\vec{v}_i}{t} = -\frac{2}{m_i}\sum_j V_i V_j\, P^{*}\, \nabla_i W_{ij} + \vec{a}^{(\eta)}_i + \vec{g}_i ,
+  \label{eq:fluid_discrete}
+\end{equation}
+where $\vec{v}^{*}$ and $P^{*}$ are the velocity and pressure that the two particles share at their interface, $\vec{a}^{(\eta)}_i$ 
+is the viscous acceleration of \cref{eq:viscous}, and the pressures follow from \cref{eq:eos}.
+If $\vec{v}^{*}$ and $P^{*}$ were the averages of the two particles, the momentum equation would be the sum form
+\cref{eq:grad_weak}, and the pressure forces between two particles would be equal and opposite.
+Plain averages, however, add no numerical dissipation, and the scheme becomes unstable.
+
+The Riemann-based scheme instead treats each particle pair as a small one-dimensional Riemann
+problem along the line joining them. Particle $i$ gives the left state and particle $j$ the right
+state, with $U_L$ and $U_R$ the velocity components of the two particles along this line,
+\begin{equation}
+  \left(\rho_L, U_L, p_L\right) = \left(\rho_i,\, -\vec{v}_i \cdot \vec{e}_{ij},\, p_i\right),
+  \qquad
+  \left(\rho_R, U_R, p_R\right) = \left(\rho_j,\, -\vec{v}_j \cdot \vec{e}_{ij},\, p_j\right).
+  \label{eq:riemann_states}
+\end{equation}
+SPHinXsys solves this problem with the linearised Riemann solver and the low-dissipation limiter of
+\cite{zhang2017weakly}, as written in \cite{zhang2021efficient,zhang2022sph}.
+The code evaluates the acoustic impedances with the reference values,
+$\rho_L c_L = \rho_R c_R = \rho_0 c_0$, so for two particles of the same fluid the solution is
+\begin{equation}
+  \begin{aligned}
+    U^{*} &= \frac{U_L + U_R}{2} + \frac{p_L - p_R}{2\rho_0 c_0}, &
+    \vec{v}^{*} &= \frac{\vec{v}_i + \vec{v}_j}{2} - \left(U^{*} - \frac{U_L + U_R}{2}\right)\vec{e}_{ij},\\
+    P^{*} &= \frac{p_L + p_R}{2} + \frac{1}{2}\beta \rho_0 c_0 \left(U_L - U_R\right), &
+    \beta &= \min\left(3\max\left(\frac{U_L - U_R}{c_0},\, 0\right),\, 1\right).
+  \end{aligned}
+  \label{eq:riemann_solution}
+\end{equation}
+The first term in $U^{*}$ and $P^{*}$ is again the plain average.
+The second term adds dissipation proportional to the pressure or velocity jump between the two particles.
+In the original formulation, the limiter $\beta$ switches the velocity-jump dissipation off when the
+pair moves apart ($U_L < U_R$) and scales it with the approach speed, up to one, when the pair is
+compressed ($U_L > U_R$), with the factor 3 suggested in \cite{zhang2017weakly}.
+Without the limiter, the scheme is too dissipative, for example, for the decay of a Taylor--Green
+vortex \cite{zhang2022sph}.
+
+In the computing-kernel version of SPHinXsys used here (\cref{sec:sycl_ck}), the terms of
+\cref{eq:riemann_solution} are split over the two half steps of each acoustic time step
+(\cref{sec:time_integration}).
+The first half step updates the velocity using the averaged pressure and adds the pressure-jump term
+to the continuity equation.
+The second half step updates the density using the averaged velocity and computes the velocity-jump
+term of the momentum equation, which enters the velocity update in the next acoustic step.
+In the computing-kernel solver, the limiter is evaluated with $U_R - U_L$, so the velocity-jump
+dissipation acts between particles that move apart.
+The density is not integrated directly either.
+The code works with a compression $C = \rho/\rho_0$ and recovers the density as $\rho = \rho_0 C$.
+Neither of the two cases uses the kernel gradient correction for the fluid pressure gradient.
+%
+\subsection{Viscous force}\label{sec:fluid_viscosity}%
+The viscous term of \cref{eq:fluid_governing} is discretised following \cite{zhang2020dual} as
+\begin{equation}
+  \vec{a}^{(\eta)}_i = \frac{2}{m_i}\sum_j V_i V_j\, \eta\, \frac{\vec{v}_i - \vec{v}_j}{r_{ij}}\, \pdiff{W}{r_{ij}} .
+  \label{eq:viscous}
+\end{equation}
+In the code, $1/r_{ij}$ is evaluated as $r_{ij}/(r_{ij}^{2} + 0.01h^{2})$.
+The small extra term $0.01h^{2}$ keeps the expression finite when two particles come close.
+For fluid particles next to the fish, the fish particles act as a moving wall, and the term is
+evaluated with the averaged velocity of the solid particle in a no-slip form (\cref{sec:fsi}).
+%
+% =====================================================================
+\section{Density, free-stream surface and transport velocity}\label{sec:fluid_corrections}%
+% =====================================================================
+The Riemann-based scheme alone is not enough for a long, stable simulation.
+Three further steps keep the fluid stable.
+The density is reset regularly; particles at the outer edge of the water are identified and, in the
+SYCL case, treated as a free stream; and the particles are slightly shifted to maintain an even
+distribution.
+%
+\subsection{Density re-initialisation}\label{sec:density_reinit}%
+Integrating the continuity equation over many time steps gradually accumulates an error in the density.
+The density is therefore not only integrated but also reset at the start of every advection step from
+a kernel summation, originally written as $\rho_i = \rho_0 \sum_j W_{ij} / \sum_j W^0_{ij}$ with the
+denominator taken in the initial, regular arrangement \cite{zhang2023lagrangian}.
+The computing-kernel code uses a slightly different form.
+It weights the initial particle volumes $V^0_j$ with the kernel and adds the contribution of particle
+$i$ itself separately,
+\begin{equation}
+  \rho_i = \rho_0\, C^{\mathrm{sum}}_i ,
+  \qquad
+  C^{\mathrm{sum}}_i = W(0,h)\,V^0_i + \frac{1}{\bar{C}} \sum_j W_{ij}\, V^0_j ,
+  \label{eq:density_reinit}
+\end{equation}
+where $W(0,h)$ is the kernel value at zero distance, and the sum runs over the fluid and fish
+neighbours of particle $i$.
+For a regular arrangement with a full kernel support, the summation is close to one.
+
+The factor $\bar{C}$ is the average of the summation at the start of the run over all fluid
+particles in which it exceeds one. These are the particles with a full kernel support.
+It rescales the summation so that it starts close to one, for both the lattice particles in the
+SYCL case and the relaxed particles in the SPHinXsim case.
+
+Close to the edge of the water, a particle has fewer neighbours, and the summation would give a
+density that is too low.
+In the SYCL case, the code sets the density of these surface particles (\cref{sec:surface_indication})
+directly to $\rho_0$ and uses the summation only for the particles inside the fluid.
+This is simpler than the surface correction in \cite{zhang2023lagrangian}, which blends the summation
+with the density from the continuity equation, but it yields $\rho_i = \rho_0$, which the paper
+calls the condition at the free surface.
+The SPHinXsim case has buffers at the edges of the water instead (\cref{sec:open_boundaries}).
+%
+\subsection{Free-stream surface particles}\label{sec:surface_indication}%
+In a free-stream set-up, the water is not held by walls.
+Its outer particles form a free surface, and the boundary conditions are applied directly
+to them \cite{zhang2023lagrangian}.
+To find these particles, SPHinXsys uses the divergence of the particle position,
+\begin{equation}
+  \nabla \cdot \vec{r}_i = -\sum_j V_j\, r_{ij}\, \pdiff{W}{r_{ij}} .
+  \label{eq:position_divergence}
+\end{equation}
+For a particle with a full neighbourhood, it is close to the number of dimensions $d$ (2 in 2D).
+Near the surface, it drops, because part of the kernel support is empty.
+A particle is marked as a surface particle when $\nabla \cdot \vec{r}_i$ falls below $0.75\,d$.
+
+A threshold alone, however, is not reliable.
+In regions of low pressure, the particles spread out slightly.
+Their kernel support is then only partly filled, and inner particles can be wrongly marked.
+The method therefore also uses the result of the previous step \cite{zhang2023lagrangian}.
+A particle passes the threshold test only if it, or one of its neighbours, was a surface
+particle in the previous step.
+To close gaps in the surface layer, the neighbours of a detected surface particle are also marked.
+In the original method, these are all neighbours within the kernel support, $2h$, whereas the code
+marks only those closer than $h$. Fish particles are included in the sum of \cref{eq:position_divergence}, 
+so fluid next to the fish is not marked as a surface particle.
+%
+\subsection{Free-stream velocity condition}\label{sec:free_stream_velocity}%
+On the surface particles, the velocity component in the stream direction is pulled towards the
+free-stream speed $U_\infty$ of \cref{sec:intro_motivation}, which this condition prescribes
+\cite{zhang2023lagrangian}.
+In SPHinXsys, this is a weighted average of the particle's own velocity and $U_\infty$,
+\begin{equation}
+  v^{\mathrm{new}}_{x,i} = \alpha_i\, v_{x,i} + \left(1 - \alpha_i\right) U_\infty ,
+  \qquad
+  \alpha_i = \min\left(C^{\mathrm{sum}}_i,\, 1\right) ,
+  \label{eq:free_stream_velocity}
+\end{equation}
+where $v_{x,i}$ is the velocity before the correction, and $\alpha_i$ is the summation of
+\cref{eq:density_reinit}, capped at one.
+A particle with a full neighbourhood keeps its own velocity, and the more neighbours it is missing,
+the closer it is set to $U_\infty$.
+The original condition weights the two velocities with the re-initialised density instead, so that
+a surface particle at $\rho_0$ is set exactly to $U_\infty$ \cite{zhang2023lagrangian}.
+In both forms, the cross-stream component is left free.
+Only the SYCL case uses this condition, whereas the SPHinXsim case keeps its water still through
+the buffers described in \cref{sec:open_boundaries}.
+In the SYCL case, $U_\infty = 0$, since the fish swims in still water, and the condition pulls the
+stream-wise velocity of the particles at the open edges of the water towards zero.
+%
+\subsection{Transport-velocity correction}\label{sec:transport_velocity}%
+In weakly compressible \ac{SPH}, regions of negative pressure can cause particles to clump
+together and leave voids.
+This is known as the tensile instability \cite{zhang2023lagrangian}.
+It is countered by moving the particles slightly towards a more even distribution, without
+changing their momentum.
+The computing-kernel version of SPHinXsys shifts the particles with the residual of the zeroth-order
+consistency condition of \cref{eq:consistency}, written with the correction matrix
+\cite{zhang2025towards},
+\begin{equation}
+  \vec{K}_i = -\sum_j V_j \left(\mat{B}_i + \mat{B}_j\right) \nabla_i W_{ij} .
+  \label{eq:kernel_gradient_residual}
+\end{equation}
+For a regular distribution, the residual is zero.
+Otherwise it points away from crowded neighbours, towards regions with too few particles.
+Once per advection step, each inner particle is shifted by
+\begin{equation}
+  \delta \vec{r}_i = 0.2\, h_{\mathrm{ref}}^{2}\, \vec{K}_i ,
+  \label{eq:transport_velocity}
+\end{equation}
+where $h_{\mathrm{ref}}$ is the reference smoothing length of the fluid.
+The original formulation scales the shift by $(\Delta x)^2$ rather than $h^2$.
+Fish particles also contribute to $\vec{K}_i$, with $2\mat{B}_i$ in place of $\mat{B}_i + \mat{B}_j$.
+Surface particles are not shifted, since the residual points outwards there.
+
+The two fish cases differ here.
+The SYCL case evaluates $\vec{K}_i$ with $\mat{B} = \mat{I}$, which leaves the uncorrected form
+$-2\sum_j V_j \nabla_i W_{ij}$.
+The SPHinXsim case uses the correction matrix of \cref{eq:correction}, recomputed at every advection
+step.
+If the determinant of the matrix in brackets in \cref{eq:correction} falls below 0.5, as in sparse
+neighbourhoods, the code blends $\mat{B}_i$ with the identity matrix (\cref{sec:sim_differences}).
+The SPHinXsim case also scales the shift by
+$\min\left(100\,h_{\mathrm{ref}}^{2}|\vec{K}_i|^{2},\ 1\right)$, which reduces it where the residual is small.
+%
+% =====================================================================
+\section{Total-Lagrangian elastic solid}\label{sec:solid}%
+% =====================================================================
+The fish body is modelled as an elastic solid. SPHinXsys describes the solid in the
+total-Lagrangian form, in which all quantities refer to the body's initial, undeformed
+configuration \cite{zhang2020dual}. The neighbour list of each solid particle is therefore built once
+at the start of the simulation, and
+the kernel and its gradient are always evaluated with the initial positions, so they do not change
+during the run. Compared with the updated-Lagrangian form, this also avoids the tensile instability
+\cite{zhang2022sph}.
+%
+\subsection{Kinematics and governing equations}\label{sec:solid_equations}%
+Let $\vec{r}^0$ be the initial position of a material point and $\vec{r}$ its current
+position. The superscript $0$ marks quantities in the initial configuration, so $\nabla^0$ is
+the gradient with respect to $\vec{r}^0$. The displacement $\vec{u}$, the deformation gradient
+$\mat{F}$, its determinant $J$ and the current density $\rho$ are
+\begin{equation}
+  \vec{u} = \vec{r} - \vec{r}^0,
+  \qquad
+  \mat{F} = \mat{I} + \nabla^0 \vec{u},
+  \qquad
+  J = \det\mat{F},
+  \qquad
+  \rho = \frac{\rho_0}{J},
+  \label{eq:solid_kinematics}
+\end{equation}
+where $\rho_0$ now denotes the reference density of the solid \cite{zhang2020dual}.
+
+The momentum equation is written in the initial configuration as
+\begin{equation}
+  \rho_0 \Ddiff{\vec{v}}{t} = \nabla^0 \cdot \mat{P},
+  \qquad
+  \mat{P} = \mat{F}\mat{S},
+  \label{eq:solid_momentum}
+\end{equation}
+where $\mat{P}$ is the first Piola--Kirchhoff stress and $\mat{S}$ the second
+Piola--Kirchhoff stress \cite{zhang2020dual}. The force from the surrounding fluid is added to
+this equation as described in \cref{sec:fsi}.
+%
+\subsection{Constitutive model}\label{sec:solid_constitutive}%
+The passive material follows the Saint Venant--Kirchhoff model \cite{zhang2020dual}. The stress $\mat{S}$ is linear
+in the Green--Lagrange strain $\mathbb{E}$,
+\begin{equation}
+  \mathbb{E} = \frac{1}{2}\left(\mat{F}^{\mathsf{T}}\mat{F} - \mat{I}\right),
+  \qquad
+  \mat{S} = \lambda \operatorname{tr}(\mathbb{E})\,\mat{I} + 2G\,\mathbb{E} .
+  \label{eq:svk}
+\end{equation}
+The Lamé parameter $\lambda$, the shear modulus $G$ and the bulk modulus
+$\kappa$ follow from Young's modulus $E$ and Poisson's ratio $\nu$. The bulk modulus sets the
+sound speed $c_s$ of the solid, which enters the time-step criterion and the numerical damping,
+\begin{equation}
+  \lambda = \frac{E\nu}{(1+\nu)(1-2\nu)},
+  \qquad
+  G = \frac{E}{2(1+\nu)},
+  \qquad
+  \kappa = \frac{E}{3(1-2\nu)},
+  \qquad
+  c_s = \sqrt{\kappa/\rho_0}.
+  \label{eq:lame}
+\end{equation}
+%
+\subsection{SPH discretisation}\label{sec:solid_discrete}%
+Following \cite{zhang2020dual,zhang2022sph}, the momentum equation \cref{eq:solid_momentum} is
+discretised with the sum form \cref{eq:grad_weak},
+\begin{equation}
+  \Ddiff{\vec{v}_i}{t} = \frac{1}{m_i}\sum_j V^0_i V^0_j
+  \left(\mat{P}_i\mat{B}^0_i + \mat{P}_j\mat{B}^0_j\right)\nabla^0_i W_{ij}
+  + \frac{\vec{f}^{\,\mathrm{prior}}_i}{m_i}.
+  \label{eq:solid_momentum_discrete}
+\end{equation}
+The particle mass is $m_i = \rho_0 V^0_i$, and $\nabla^0_i W_{ij}$ is the kernel gradient evaluated with
+the initial positions. $\mat{B}^0_i$ is the correction matrix of \cref{eq:correction}, computed once in the initial
+configuration. The term $\vec{f}^{\,\mathrm{prior}}_i$ 
+collects the other forces on the particle, namely the numerical damping force
+(\cref{sec:solid_damping}) and the force from the surrounding fluid (\cref{sec:fsi}).
+As in the fluid, the sum form makes the pairwise forces equal and opposite.
+
+The stress $\mat{P}_i$ is obtained from $\mat{F}_i$ through \cref{eq:svk}. The deformation
+gradient itself is advanced in time from its rate of change, which uses the difference form
+\cref{eq:grad_strong} with the same correction matrix,
+\begin{equation}
+  \Ddiff{\mat{F}_i}{t} = -\left(\sum_j V^0_j \left(\vec{v}_i - \vec{v}_j\right)
+  \otimes \nabla^0_i W_{ij}\right)\mat{B}^0_i .
+  \label{eq:deformation_rate}
+\end{equation}
+The velocity, position and $\mat{F}$ are updated in two half steps, as described in
+\cref{sec:time_integration}.
+%
+\subsection{Numerical damping}\label{sec:solid_damping}%
+Without a stabilising term, the total-Lagrangian formulation can show spurious oscillations,
+especially near sharp gradients \cite{zhang2022sph}.
+SPHinXsys therefore adds a Kelvin--Voigt-type damper, a viscous stress proportional to the rate of
+the Green--Lagrange strain,
+\begin{equation}
+     \mat{S}^{\mathrm{damp}} = \frac{1}{2}\rho_0 c_s h\, \Ddiff{\mathbb{E}}{t}.
+  \label{eq:kv_damper}
+\end{equation}
+
+In the computing-kernel code used in this work, damping is evaluated pairwise. The scalar
+strain rate of a pair is estimated from the relative motion of the two particles, and the
+damping force is
+\begin{equation}
+  \vec{f}^{\,\mathrm{damp}}_i = \zeta\, V^0_i \sum_j V^0_j\, \frac{W_{ij}}{W(0,h)}\,
+  \frac{1}{2}\rho_0 c_s h\, \dot{\varepsilon}_{ij}\,
+  \frac{\mat{F}_i + \mat{F}_j}{2}\, \nabla^0_i W_{ij},
+  \qquad
+  \dot{\varepsilon}_{ij} = \left(\frac{d}{r^0_{ij}}\right)^{2}
+  \vec{r}_{ij}\cdot\left(\vec{v}_i - \vec{v}_j\right),
+  \label{eq:solid_damping}
+\end{equation}
+where $\zeta = 0.25$ is the damping factor, $d$ is the number of spatial dimensions and $r^0_{ij}$ is
+the initial distance of the pair.
+The kernel values and the gradient are evaluated with the initial positions and the smoothing length
+of the fish body, while $\vec{r}_{ij}$ in the strain rate is the current relative position.
+The weight $W_{ij}/W(0,h)$ makes the damping strongest between close neighbours.
+%
+\subsection{Composite solid}\label{sec:solid_regions}%
+The fish body is a composite solid with three regions.
+Each particle carries a material index, and its stress is computed with the model of its own region.
+Region~0 is the active muscle, described in \cref{sec:active_strain}.
+Regions~1 and~2, the tissue and the bone, are passive Saint Venant--Kirchhoff materials with different
+Young's moduli.
+Their layout and material values are given in \cref{sec:fish_geometry}.
+
+In both cases, the numerical damping \cref{eq:solid_damping} and the solid time step
+(\cref{sec:time_integration}) use the largest sound speed of the three regions, that of the bone.
+%
+% =====================================================================
+\section{Fish body model}\label{sec:fish_model}%
+% =====================================================================
+This section describes the shape of the fish body used in both cases, its three material regions
+and the active muscle that drives it.
+%
+\subsection{Geometry and material regions}\label{sec:fish_geometry}%
+The outline of the fish is a mirrored fifth-order polynomial, as in \cite{zhang2021multi}.
+Measured from the tail tip at $(x_{\mathrm{c}}, y_{\mathrm{c}})$ along the body axis, with
+$\xi = x - x_{\mathrm{c}}$, the upper half of the outline is
+\begin{equation}
+  y_{\mathrm{f}}(\xi) = H \sum_{n=1}^{5} a_n \left(\frac{\xi}{L}\right)^{n},
+  \qquad
+  (a_1, \dots, a_5) = (1.22,\ 3.19,\ -15.73,\ 21.87,\ -10.55),
+  \label{eq:fish_outline}
+\end{equation}
+with the body length $L = \SI{0.2}{\metre}$ and the thickness parameter $H = \SI{0.03}{\metre}$.
+The coefficients add up to zero, so the outline closes at the head, $\xi = L$.
+During body construction, outline points with a half-thickness below
+\SI{1.25}{\milli\metre} are dropped, so the body extends from $\xi = \SI{8}{\milli\metre}$ to
+$\xi = \SI{198}{\milli\metre}$, and both ends are cut off where the body is about \SI{3}{\milli\metre} thick.
+The largest half-thickness, \SI{15.0}{\milli\metre}, lies at $\xi = 2L/3$, so the full thickness is
+about $H$.
+
+The fish body is divided into three material regions.
+With the distance from the mid-line $|y - y_{\mathrm{c}}|$, a particle at its initial position belongs to
+\begin{equation}
+  \begin{cases}
+    \text{bone (id 2)} &
+      \text{if } \xi > L - \SI{30}{\milli\metre}
+      \text{ or } |y - y_{\mathrm{c}}| < \SI{1.5}{\milli\metre},\\[2pt]
+    \text{muscle (id 0)} &
+      \text{if } \xi \le L - \SI{30}{\milli\metre}
+      \text{ and } |y - y_{\mathrm{c}}| >
+      \max\!\left(y_{\mathrm{f}}(\xi) - \SI{4}{\milli\metre},\ \SI{1.5}{\milli\metre}\right),\\[2pt]
+    \text{tissue (id 1)} & \text{otherwise.}
+  \end{cases}
+  \label{eq:fish_regions}
+\end{equation}
+
+The bone is thus a \SI{3}{\milli\metre} strip along the mid-line plus the last \SI{30}{\milli\metre} of
+the body at the head.
+The muscle is the outer \SI{4}{\milli\metre} layer of the fish body on both sides, measured inwards
+from the outline in the $y$ direction, and reaches down to the bone strip near the tail, where the body is thin.
+The tissue fills the space in between, as shown in \cref{fig:fish_geometry}.
+All regions have the density $\rho_0 = \SI{1050}{\kilogram\per\metre\cubed}$ and Poisson's ratio
+$\nu = 0.49$, while Young's modulus is \SI{0.8}{\mega\pascal} for the muscle, \SI{0.5}{\mega\pascal}
+for the tissue and \SI{1.1}{\mega\pascal} for the bone.
+
+\begin{figure}[htbp]%
+    \centering%
+    \includegraphics[width=0.9\textwidth]{figures/fish_geometry.pdf}%
+    \caption{Fish body with its three material regions, given by the outline
+    \cref{eq:fish_outline} and the region division \cref{eq:fish_regions}.}%
+    \label{fig:fish_geometry}%
+\end{figure}%
+%
+\subsection{Active muscle}\label{sec:active_strain}%
+The fish is not moved by a prescribed body motion.
+Its muscle is subjected to an active strain that varies over time, and swimming follows from the
+elastic response of the body and the forces exerted by the water.
+The model was adopted from the earlier \ac{CPU} fish case in SPHinXsys.
+
+In the active-strain approach, activation changes the muscle's natural length.
+A muscle that is free to shorten carries no stress.
+Stress arises only where the tissue, bone and water resist shortening.
+The deformation gradient is therefore split into an elastic and an active part,
+\begin{equation}
+  \mat{F} = \mat{F}^{\mathrm{e}}\,\mat{F}^{\mathrm{a}} ,
+  \qquad
+  \left(\mat{F}^{\mathrm{a}}\right)^{\mathsf{T}}\mat{F}^{\mathrm{a}} = \mat{I} + 2\,\mathbb{E}^{\mathrm{a}} ,
+  \label{eq:active_split}
+\end{equation}
+where $\mathbb{E}^{\mathrm{a}}$ is the prescribed active strain and $\mat{F}^{\mathrm{a}}$, obtained by
+a Cholesky factorisation, is the shape the muscle would take on its own.
+The stress is the Saint Venant--Kirchhoff law of \cref{eq:svk} applied to the difference
+$\tilde{\mathbb{E}} = \mathbb{E} - \mathbb{E}^{\mathrm{a}}$,
+\begin{equation}
+  \mat{P} = J^{\mathrm{a}}\,\mat{F}^{\mathrm{e}}
+  \left(\lambda \operatorname{tr}(\tilde{\mathbb{E}})\,\mat{I} + 2G\,\tilde{\mathbb{E}}\right)
+  \left(\mat{F}^{\mathrm{a}}\right)^{-\mathsf{T}} ,
+  \qquad
+  J^{\mathrm{a}} = \det\mat{F}^{\mathrm{a}} .
+  \label{eq:active_stress}
+\end{equation}
+If the muscle can contract freely, $\mat{F} = \mat{F}^{\mathrm{a}}$, so $\tilde{\mathbb{E}} = \mat{0}$
+and no stress arises.
+
+Only the component along the initial body axis is active.
+For a muscle particle at the initial position $\xi$, it is
+\begin{equation}
+  \mathbb{E}^{\mathrm{a}}_{xx} = -A \left(1 - \frac{\xi^2}{L^2}\right)
+  \left(1 - \mathrm{e}^{-t/\tau}\right)
+  \sin^2\!\left(\frac{1}{2}\left(\omega t + \frac{2\pi\xi}{3L}\right) + \varphi\right),
+  \label{eq:active_wave}
+\end{equation}
+with the strain amplitude $A = 0.12$, the angular frequency $\omega = 2\pi \times \SI{4}{\hertz}$ and
+the time constant $\tau = \SI{0.2}{\second}$.
+The phase is $\varphi = 0$ above the bone strip and $\varphi = \pi/2$ below it.
+The strain is never positive, so the muscle only shortens.
+Since $\varphi = \pi/2$ turns $\sin^2$ into $\cos^2$, one side is fully contracted when the other is
+relaxed, and this difference bends the body.
+The contraction travels as a wave of length $3L$ from the head to the tail, at
+$3L \times \SI{4}{\hertz} = \SI{2.4}{\metre\per\second}$, with its largest amplitude at the tail.
+Only one third of this wavelength fits on the body at any time.
+The exponential factor initiates the motion smoothly and reaches \SI{95}{\percent} at
+$t = 3\tau = \SI{0.6}{\second}$.
+In all runs of both cases, the resulting motion is head first (\cref{sec:res_sycl_motion,sec:res_sim_motion}).
+The active strain is updated before every solid sub-step, using the physical time at the end of the
+current acoustic step (\cref{sec:time_integration}).
+% =====================================================================
+\section{Fluid--structure coupling}\label{sec:fsi}%
+% =====================================================================
+The fluid and the fish are coupled through the particles near their shared surface, as in
+\cite{zhang2021multi}.
+For the fluid, the fish acts as a moving wall.
+A fish particle $j$ in the neighbourhood of a fluid particle $i$ is treated as an imaginary fluid
+particle with the pressure and velocity
+\begin{equation}
+  p^{\mathrm{d}}_j = p_i + \rho_i \max\!\left(0,\
+  \left(\frac{\vec{f}^{\,\mathrm{prior}}_i}{m_i} - \Ddiff{\tilde{\vec{v}}_j}{t}\right)
+  \cdot \left(\vec{r}_j - \vec{r}_i\right)\right),
+  \qquad
+  \vec{v}^{\mathrm{d}}_j = 2\,\tilde{\vec{v}}_j - \vec{v}_i ,
+  \label{eq:fsi_imaginary}
+\end{equation}
+where $\tilde{\vec{v}}_j$ is the averaged velocity of the fish particle defined below.
+The pressure is taken from the fluid particle and increased when the fluid accelerates towards the
+fish relative to the fish, while the mirrored velocity makes the mean velocity of the pair equal to
+that of the wall, thereby imposing the no-slip condition.
+These values replace $p_j$ and $\vec{v}_j$ in \cref{eq:fluid_discrete,eq:riemann_solution,eq:viscous}.
+The velocity jump of the Riemann problem is taken along the surface normal $\vec{n}_j$ of the fish
+particle, which follows the rotation of the body.
+Compared with the original formulation \cite[eq.~(23)]{zhang2021multi}, the pressure correction uses the acceleration of the fluid
+particle from its other forces instead of gravity, and the full distance vector inside the maximum
+instead of its projection on the surface normal outside it.
+The paper also writes the imaginary velocity as $2\vec{v}_i - \tilde{\vec{v}}_j$ in the notation used here,
+while \cref{eq:fsi_imaginary} mirrors the fluid velocity about the wall velocity.
+Since the fish has a finer spacing than the water, the two bodies have different smoothing lengths.
+Both contacts use the larger of the two, which is that of the water, for the kernel, its gradient
+and the neighbour search.
+The original formulation also computes the interaction forces using the fluid's smoothing length
+\cite[Sec.~3.1]{zhang2021multi}.
+
+The fish is integrated over several smaller time steps within a single acoustic time step $\Delta t$
+of the fluid (\cref{sec:time_integration}).
+The fluid therefore does not see the velocity of a single solid sub-step, but rather the velocity and
+acceleration averaged over the acoustic step \cite{zhang2021multi},
+\begin{equation}
+  \tilde{\vec{v}}_j^{\,n+1} = \frac{\vec{r}_j^{\,n+1} - \vec{r}_j^{\,n}}{\Delta t},
+  \qquad
+  \left(\Ddiff{\tilde{\vec{v}}_j}{t}\right)^{n+1}
+  = \frac{\tilde{\vec{v}}_j^{\,n+1} - \tilde{\vec{v}}_j^{\,n}}{\Delta t},
+  \label{eq:fsi_average}
+\end{equation}
+where $n$ counts the acoustic steps.
+
+Each fish particle experiences the reaction of the pairwise forces on the fluid, which enters
+\cref{eq:solid_momentum_discrete} through $\vec{f}^{\,\mathrm{prior}}_i$.
+For the pressure, the fish receives exactly the reaction of the force on the fluid, so the momentum of
+the pair is conserved, although the velocity-jump part reaches the fluid one acoustic step later
+(\cref{sec:fluid_riemann}).
+The pressure force on the fish is updated at every acoustic step, and the viscous force at every
+advection step; both remain fixed during the solid sub-steps (\cref{sec:time_integration}).
+%
+% =====================================================================
+\section{Time integration}\label{sec:time_integration}%
+% =====================================================================
+Both cases advance the simulation with the same three nested loops, shown in
+\cref{fig:time_loops}.
+They follow the dual-criteria time stepping of \cite{zhang2020dual} and its extension to
+fluid--structure interaction with separate solid time steps \cite{zhang2021multi}.
+Each operation is carried out only as often as its physics requires.
+
+\begin{figure}[htbp]%
+    \centering%
+    \includegraphics[width=0.8\textwidth]{figures/time_integration_loops.pdf}%
+    \caption{The three nested loops of the time integration with the operations in each loop.
+    Small differences in the order between the two cases are listed in \cref{sec:sim_differences}.}%
+    \label{fig:time_loops}%
+\end{figure}%
+
+Each loop has its own time step, the advection time step $\Delta t_{\mathrm{ad}}$, the acoustic time
+step $\Delta t$ and the solid sub-step $\Delta t_{\mathrm{s}}$.
+They are given, in this order, by
+\begin{equation}
+  \begin{aligned}
+    \Delta t_{\mathrm{ad}} &= 0.25\,\frac{h_{\min}}{\max\left(|\vec{v}|_{\max},\ U_{\mathrm{ref}}\right)},\\
+    \Delta t &= 0.6\,\frac{h_{\min}}{\max_i \max\left(c_0 + |\vec{v}_i|,\
+      \sqrt{4 h_{\min} |\vec{f}_i| / m_i}\right)},\\
+    \Delta t_{\mathrm{s}} &= 0.6\,\frac{h_{\min}}{\max_i \max\left(c_s + |\vec{v}_i|,\
+      \sqrt{4 h_{\min} |\vec{f}_i| / m_i}\right)},
+  \end{aligned}
+  \label{eq:time_steps}
+\end{equation}
+where $h_{\min}$ is the smallest smoothing length of the body, $U_{\mathrm{ref}}$ is a reference
+speed and $\vec{f}_i$ is the total force on particle $i$.
+The advection step is set by the flow speed, while the acoustic step and the solid sub-step are set
+by the artificial sound speed of the fluid, $c_0$, and the sound speed of the solid, $c_s$, respectively.
+Compared with \cite{zhang2020dual,zhang2021multi}, the advection step has no viscous limit
+$h^2\rho_0/\eta$ of the fluid, which would not be limiting here, and uses $U_{\mathrm{ref}}$ as a lower bound for the
+velocity, while the acoustic step of the fluid is also limited by the particle acceleration.
+The solid step has an acceleration limit as in \cite{zhang2021multi}, but with a smaller constant.
+Since $c_s$ is much larger than $c_0$, one acoustic step contains many solid sub-steps.
+
+In an acoustic step, the fluid is advanced in two halves, as in the position-based Verlet scheme of
+\cite{zhang2021multi}.
+The first half updates the density and the displacement by half a step and the velocity by a full
+step, using the pressure force.
+Between the two halves, the conditions at the open boundaries are applied
+(\cref{sec:free_stream_velocity,sec:open_boundaries}).
+The pressure force on the fish (\cref{sec:fsi}) is computed from the state at the end of the first
+half. The second half then updates the displacement and the density over the remaining half step.
+The fluid particles do not move during the acoustic steps.
+Their displacement $\delta\vec{r}$ is collected and applied only once per advection step, so the
+neighbour lists and kernel values remain fixed in between.
+
+The fish is then advanced through the same interval $\Delta t$.
+Its positions at the start are stored, and solid sub-steps of size $\Delta t_{\mathrm{s}}$ are taken
+until $\Delta t$ is covered.
+In the SYCL case, the last sub-step is shortened so that the sub-steps add up exactly to $\Delta t$.
+In the SPHinXsim case, the remainder is covered by one or two equal final sub-steps, which avoids a
+last sub-step much shorter than the others (\cref{sec:sim_differences}).
+Each sub-step updates the active strain \cref{eq:active_wave}, computes the damping force
+\cref{eq:solid_damping} and advances the position, deformation gradient and velocity in two halves,
+in the same way as the fluid.
+The forces from the fluid remain constant throughout the sub-steps.
+At the end of the acoustic step, the averaged velocity and acceleration of the fish particles follow
+from \cref{eq:fsi_average}.
+The fluid uses them in the next acoustic step as the velocity and acceleration of the moving wall
+formed by the fish (\cref{sec:fsi}).
+
+Once the acoustic steps have filled $\Delta t_{\mathrm{ad}}$, the advection step updates the particle configuration.
+The fluid particles are moved by their collected displacement $\delta\vec{r}$.
+In the SYCL case, particles that reach the disposer at the right end of the water are deleted, and
+since the water is still, no particles leave the emitter.
+In the SPHinXsim case, the bidirectional buffers delete particles that leave the water and create
+particles that enter it (\cref{sec:open_boundaries}).
+Every 100 advection steps, the fluid particles are sorted in memory.
+The fluid particles move relative to each other and to the fish, so the neighbour lists among the fluid
+particles and between fluid and fish particles are rebuilt.
+The fish particles keep the same neighbours within the body as it deforms, so the neighbour list inside
+the fish and its correction matrix are built once in the initial configuration and never rebuilt
+(\cref{sec:solid}).
+Next, the surface particles are identified (\cref{sec:surface_indication}), the density is reset
+using the summation \cref{eq:density_reinit}, and the particle volume is updated from the new density.
+The displacement $\delta\vec{r}$ has now been applied, so it is reset to zero for the next advection step.
+Finally, the particle shift \cref{eq:transport_velocity} and the viscous force on the fluid are
+computed for the next advection step.
+In the SPHinXsim case, the viscous force on the fish and the surface normals of the fish are also
+computed here, whereas the SYCL case computes them directly after the fluid particles are moved,
+before the neighbour lists are rebuilt (\cref{sec:sim_differences}).
+Forces that are computed less often than they are used, such as the viscous forces, are stored and
+reused, and each recomputation replaces the previous value.
+%
+% =====================================================================
+\section{Computational domain and open boundaries}\label{sec:open_boundaries}%
+% =====================================================================
+Both cases use the same water domain, shown in \cref{fig:domain}, but different open boundaries.
+The water fills the rectangle $\SI{-0.05}{\metre} \le x \le \SI{0.8}{\metre}$,
+$0 \le y \le \SI{0.4}{\metre}$, and the fish lies on its mid-line.
+Its outline \cref{eq:fish_outline} runs from the tail tip at $(x_{\mathrm{c}}, y_{\mathrm{c}}) =
+(\SI{0.24}{\metre}, \SI{0.2}{\metre})$ to the head tip at $(\SI{0.44}{\metre}, \SI{0.2}{\metre})$,
+so the head points in the $+x$ direction.
+There are no walls, and all four edges of the water are open.
+In both cases, the open boundaries drive no flow ($U_\infty = 0$ in the SYCL case and zero pressure
+at all edges in the SPHinXsim case), so the fish swims in still water.
+
+\begin{figure}[htbp]%
+    \centering%
+    \includegraphics[width=0.8\textwidth]{figures/domain.pdf}%
+    \caption{Computational domain, drawn to scale, with the fish and the open boundaries.
+    (a)~SYCL case: inflow buffer and emitter at the left end and disposer at the right end, with all
+    edges of the water as open free-stream surfaces.
+    (b)~SPHinXsim case: one bidirectional buffer at zero pressure along each edge, inside the water.}%
+    \label{fig:domain}%
+\end{figure}%
+
+In the SYCL case, the open boundaries follow the Lagrangian free-stream boundary condition of
+\cite{zhang2023lagrangian}, and the particles at all four edges are treated as free-stream surface
+particles (\cref{sec:fluid_corrections}).
+At the left end, an inflow buffer \SI{0.05}{\metre} wide contains an emitter \SI{0.01}{\metre} wide.
+The emitter is four particle layers wide and the buffer five times as wide as the emitter, which
+meets the minimum sizes recommended for the original method.
+In the buffer, the particle velocity is set to the free-stream velocity in every acoustic step, and
+the particle shift of \cref{eq:transport_velocity} is held at zero.
+Both conditions act on all particles in the background cells that overlap the buffer
+(\cref{sec:sphinxsys_structure}), so they also reach some fluid particles just beyond its edge.
+The original method instead brings the buffer velocity to the target gradually
+\cite[eq.~(13)]{zhang2023lagrangian}.
+In each step, a particle keeps \SI{70}{\percent} of its current velocity and takes \SI{30}{\percent} of the target.
+Since the target velocity is zero here and the buffer starts at rest, there is no sudden change of
+the inflow velocity at the start of the run.
+A particle that leaves the emitter at its right edge continues into the water, and an identical
+particle is placed one emitter width further left, back inside the emitter.
+The emitter therefore never runs empty, and new particles enter the water at the rate at which they
+leave the emitter.
+
+With a free-stream velocity of zero, the buffer particles are held at rest and no particle leaves
+the emitter, so no particles are added during the run.
+Memory for \SI{80}{\percent} more fluid particles is reserved when the particles are created, 
+so the same set-up can also run with a non-zero inflow.
+
+At the right end, a disposer \SI{0.01}{\metre} wide lies just outside the water, at
+$\SI{0.80}{\metre} \le x \le \SI{0.81}{\metre}$.
+It is taller than the water and spans $\SI{-0.1}{\metre} \le y \le \SI{0.5}{\metre}$, so it also
+covers particles that have moved slightly above or below the water at the right end.
+In every advection step, fluid particles inside it are marked and then deleted, so particles that
+pass the right end of the water leave the simulation.
+Nothing is deleted at the other edges, where only the free-stream conditions of
+\cref{sec:fluid_corrections} are applied.
+
+The SPHinXsim case has no emitter, no disposer and no free-stream condition.
+Its open boundaries are bidirectional buffers that handle particles entering and leaving the
+water at the same boundary \cite{zhang2024generalized}.
+One buffer lies along each edge, inside the water (\cref{fig:domain}b).
+Each buffer is \SI{0.01}{\metre} deep, or four particle layers, which is more than the three layers
+the original method requires to give the fluid particles next to the buffer a full kernel support.
+The buffers at the left and right ends span the full height of the water, and those at the top and
+bottom fill the length between them, so the four buffers form a closed frame without overlap.
+
+A fluid particle that lies inside a buffer after the configuration update of an advection step
+becomes a buffer particle of that buffer.
+A buffer particle that leaves the buffer through its outer side, across the edge of the water, is
+deleted.
+If it leaves through the inner side, a new fluid particle with the same state is created at its
+position and continues into the water, while the buffer particle itself is shifted back by the
+buffer depth to the outer side of the buffer.
+Particles can therefore leave and enter the water at every edge, and the number of fluid particles
+changes during the run in both directions.
+As in the SYCL case, memory for \SI{80}{\percent} more fluid particles is reserved.
+
+In every acoustic step, a pressure condition is applied to the buffer particles.
+The missing neighbours of a buffer particle beyond the edge are given the boundary pressure, which
+adds a term to the momentum equation of the particle \cite[eq.~(10)]{zhang2024generalized}.
+Here the boundary pressure is zero at all four edges, so this term vanishes.
+The velocity of the buffer particle is then reduced to its component normal to the edge
+\cite[eq.~(11)]{zhang2024generalized}.
+Inside the buffers, the water can therefore flow across an edge but not along it.
+The vertical velocity is set to zero in the left and right buffers, and the horizontal velocity in
+the top and bottom buffers.
+
+The buffer particles have a kernel support that is cut at the edge of the water, so the density
+summation \cref{eq:density_reinit} is not applied to them, as in the original buffer method.
+They keep the density from the continuity equation.
+The surface particles are found as in \cref{sec:surface_indication} and lie in the buffers at the
+edges of the water.
+They are not shifted by \cref{eq:transport_velocity}, but unlike in the SYCL case they are given
+neither a free-stream velocity nor a fixed density.
+All other fluid particles take the summation, including those next to the buffers, whose kernel
+support the buffer particles fill.
+At an edge without a buffer, the particles would therefore take a density that is too low, so every
+edge of the water carries a buffer (\cref{sec:sim_boundaries}).
+For both cases, the change in the number of fluid particles during the run is reported in
+\cref{ch:results}.

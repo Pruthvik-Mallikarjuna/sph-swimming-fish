@@ -1,0 +1,31 @@
+% !TeX root = ../main.tex
+% !TeX spellcheck = en_GB
+\thispagestyle{empty}%
+\vspace*{2cm}%
+\section*{\color{TUMBlue}Abstract}%
+The cost of fluid--structure simulations with large deformations increases rapidly with
+resolution.
+A simulation code should therefore run on a GPU and be able to continue a long run after an
+interruption.
+A case should also be defined and changed without programming and rebuilding the code.
+This work provides such a case: a two-dimensional fish that swims in still water, driven by an
+active strain in its muscle and simulated with smoothed particle hydrodynamics.
+In SPHinXsys, the case was ported to computing kernels so that a single SYCL code runs on a GPU and
+on a CPU.
+In SPHinXsim, the same case is defined by a configuration file, with the missing models added as
+project files.
+Both cases support a restart.
+The SYCL case was run ten times on each device and the SPHinXsim case ten times on the CPU, and every run was restarted once.
+
+One executable gives the same results on both devices within the run-to-run spread, and the GPU is
+6.6 times faster.
+On one processor core, the restart restores the complete state, and in parallel runs a restarted
+run behaves like one more repetition of the case.
+The SPHinXsim case shows the same behaviour as the SYCL case, with forward swimming in every run.
+Within the simulated 1.7~s, the fish is still accelerating.
+The forward displacement scatters between runs by about a third of its mean, while the mean energy
+of the water varies by at most 7\,\%.
+Results of this case should therefore be compared through means over several runs, and single runs
+through the energy of the water.
+\vfill%
+\cleardoublepage%

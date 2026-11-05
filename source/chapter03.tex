@@ -1,0 +1,317 @@
+% ===== source/chapter03.tex =====
+\chapter{SPHinXsys and the SYCL fish case}\label{ch:sycl}%
+% =====================================================================
+\section{Structure of SPHinXsys}\label{sec:sphinxsys_structure}%
+% =====================================================================
+SPHinXsys is a C++ library, and each simulation is a short application program that assembles a
+case from the library's objects and methods.
+Its two central concepts are bodies, which hold the particles and their spatial relations, and
+particle dynamics, which describe how particles change \cite{zhang2020sphinxsys}.
+A case is built in a fixed order: the bodies first, then the relations between them, then the
+particle dynamics and finally the output.
+This section follows that order for the SYCL case.
+The fish body and the domain themselves are described in \cref{sec:fish_model,sec:open_boundaries}.
+
+The case starts with a system object that defines the domain bounds and the reference particle
+spacing of the water, $\Delta x = \SI{2.5}{\milli\metre}$.
+Two bodies are created in it.
+The water is a fluid body whose shape is the rectangle in \cref{fig:domain} with the fish outline cut
+out, and the fish is a solid body with the outline of \cref{eq:fish_outline}.
+Each body is given its material, a weakly compressible fluid with viscosity for the water and the
+composite solid of \cref{sec:solid_regions} for the fish, and its particles are placed on a regular
+lattice without relaxation.
+The fish has its own resolution.
+Its particle spacing is half that of the water, \SI{1.25}{\milli\metre}, and its smoothing length is
+1.15 times this spacing, \SI{1.4375}{\milli\metre}, while the water keeps the default
+$h = 1.3\,\Delta x = \SI{3.25}{\milli\metre}$ (\cref{sec:sph_kernel}).
+Since neither body is relaxed, the outline of the fish follows the steps of its lattice
+(\cref{fig:res_lattice_sycl}).
+The water particles next to the fish are those of the coarser lattice whose centres lie outside the
+outline, so the distance between the two bodies varies along the body, and small gaps between fish and
+water remain at the start of the simulation.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/res_1to2_sycl.pdf}
+  \caption{Initial particles of the SYCL case at $t = 0$ (ParaView): whole fish and close-up of the
+    tail, with water in blue at \SI{2.5}{\milli\metre} and fish in grey at \SI{1.25}{\milli\metre}
+    spacing (ratio 1:2). Each particle is drawn as a disc of diameter equal to its spacing, so the
+    white space between neighbouring discs of one body is an effect of the drawing.}
+  \label{fig:res_lattice_sycl}
+\end{figure}
+
+The particles of a body store each quantity as a named variable, such as the position, the velocity
+and the density or, for the fish, the material index and the active strain.
+A variable is registered on the particles when a material or a particle dynamics that needs it is
+created, so the set of variables follows from the methods used in the case.
+Variables marked as evolving are moved together with the particles when the particles are sorted in
+memory, and they are the variables written to a restart file.
+They must therefore include every quantity that a continued run needs, for example the initial
+position and the material index of the fish particles (\cref{ch:restart}).
+
+The relations define which particles interact.
+The SYCL case uses four of them.
+The water inner relation connects each fluid particle with its fluid neighbours.
+Two contact relations connect the bodies.
+The water--fish contact gives each fluid particle its fish neighbours, which act as a moving wall
+(\cref{sec:fsi}), and the fish--water contact gives each fish particle its fluid neighbours, from
+which the forces of the water on the fish are computed.
+The fish inner relation is of the Lagrangian type, so it is built once from the initial positions
+and kept for the whole run (\cref{sec:solid}).
+The neighbours are found with a cell-linked list.
+The particles of a body are assigned to the cells of a background mesh whose cells are as large as
+the kernel cut-off radius, so the search for a particle only covers the nearby cells \cite{zhang2022sph}.
+The neighbour lists found in this way are stored and reused until the next rebuild, which happens once
+per advection step for the water inner relation and the two contacts (\cref{sec:time_integration}).
+Every 100 advection steps, the fluid particles are also sorted in memory along a Morton space-filling
+curve, so that particles that are close in space are also close in memory, which improves data access.
+
+The particle dynamics are separate objects, one for each discretised term or operation, and the main
+program calls them in the order of the time loop of \cref{fig:time_loops}.
+Most of them are of three kinds.
+A state dynamics updates each particle without its neighbours, such as the active strain or the
+position update.
+An interaction dynamics sums over the neighbours of a relation, such as the pressure force or the
+density summation.
+A reduce dynamics combines all particles into a single value, such as the time-step sizes or the
+mechanical energy of the water.
+
+A dynamics can also act on only a part of a body.
+The emitter is a part defined by particles.
+Its particles are marked once at the start, and the mark travels with them.
+The inflow buffer and the disposer are parts defined by cells.
+In each call, they contain the particles that currently lie in the background cells in and next to their boxes.
+
+SPHinXsys contains two sets of particle dynamics classes.
+The fish case was first implemented using the library's original classes, which were written for
+\ac{CPU} computing and run only on the \ac{CPU} (\cref{sec:intro_start}).
+The SYCL case uses the computing-kernel classes, which are written so that the same code runs on the
+\ac{CPU} and on a \ac{GPU} (\cref{sec:sycl_ck}).
+Finally, output objects write the particle states for visualisation about every \SI{0.01}{\second} of
+physical time and the mechanical energy of the water every 100 advection steps.
+The restart files are described in \cref{ch:restart}.
+%
+% =====================================================================
+\section{Heterogeneous computing with SYCL and computing kernels}\label{sec:sycl_ck}%
+% =====================================================================
+SYCL is an open standard of the Khronos Group for heterogeneous programming in C++, in which a single
+source code is compiled for different processors \cite{khronos2026sycl}.
+The parallel parts of the program, the kernels, can therefore be executed on the \ac{CPU} or on a
+\ac{GPU} without being rewritten.
+Code that runs inside a kernel is subject to restrictions.
+Virtual functions and calls through function pointers are not allowed, and global variables may only
+be used if they are constant.
+All other data a kernel needs must be passed to it explicitly and must reside in memory that the
+device can access.
+
+SPHinXsys builds on this standard through its computing-kernel classes.
+Each particle dynamics is compiled for an execution policy, which determines where it runs.
+In a build with SYCL, the main policy is a device policy, and the dynamics are executed as SYCL
+kernels on the selected device.
+In a build without SYCL, the same classes run in parallel on the \ac{CPU} (\cref{sec:sycl_devices}).
+A case creates its dynamics through two method containers, a main container that uses the main policy
+and a host container that always runs on the \ac{CPU}.
+In the SYCL case, all time-loop dynamics run with the main policy.
+The host container is used only for two set-up operations executed once before the loop: computing
+the fish's surface normals from its shape and assigning the material index to the fish particles.
+
+A computing-kernel dynamics consists of two objects.
+The dynamics object remains on the host and holds the body, the particle variables and the
+operation's parameters.
+The kernel object is an update, interaction or reduce kernel for the three kinds of dynamics in
+\cref{sec:sphinxsys_structure}.
+It contains only what the work on a single particle requires: pointers to the device data for the
+variables and copies of the parameters.
+It is constructed on the host at the first call of the dynamics and rebuilt whenever the data it
+refers to have changed, for example after the neighbour lists have been rebuilt, and each time it is
+copied byte by byte into device memory.
+Each call launches one or more parallel loops that apply the kernel to every particle index and
+returns only after the last loop has completed.
+Consecutive dynamics thus never overlap and are executed in the order of the main program, and a
+reduce dynamics, such as a time-step estimate, returns its result to the host at the end of its loop.
+
+One dynamics may consist of several such loops, as in the first acoustic half step of the fluid.
+A first loop advances the compression and displacement of each fluid particle by half a time step
+and updates the density and pressure based on the new compression.
+The pressure forces are then summed over the water inner relation, and an interaction over the
+water--fish contact adds the contribution of the fish particles.
+The velocity of each fluid particle is updated with the total force in a final loop, which starts
+only after both sums are complete.
+
+Each particle variable is stored in a host array, and a device copy is created from it when a device
+kernel first requires the variable.
+From then on, the kernels operate only on the device copy.
+The particle data on host and device are synchronised at three points.
+The device data are copied to the host before the particle states and before a restart file is
+written, and back to the device after a restart file has been read.
+Single values that the host modifies during the run are treated differently.
+The physical time, for instance, is kept in memory shared by the host and the device, so the value
+advanced by the time stepper on the host is read directly by the kernel of the active strain.
+
+These rules constrain how the fish case can be written.
+The original SPHinXsys classes read and write the host arrays and therefore cannot be combined with
+computing-kernel classes inside the time loop, since the device kernels would not see their results.
+In addition, a kernel can only access what its kernel object carries, so case parameters and material
+models must be contained in the kernel classes.
+The two set-up operations in the host container are unaffected because they run before the first
+device dynamics is called and their results are already in the host arrays when the device copies
+are created.
+The adaptation of the fish case to these constraints is described in \cref{sec:sycl_port}.
+%
+% =====================================================================
+\section{Porting the fish case to computing kernels}\label{sec:sycl_port}%
+% =====================================================================
+In this work, the fish case was ported from the original SPHinXsys classes to the
+computing-kernel classes, so that the same code runs on the \ac{CPU} and on a \ac{GPU}.
+The port is part of SPHinXsys as a separate test case.
+It consists only of case files, namely the main program and two headers with the case definitions
+and the active muscle model. The library itself was not changed for it.
+The restart capability of the case is described in \cref{ch:restart}.
+
+The material model required the largest change.
+The composite solid of SPHinXsys stores its sub-materials in a list and obtains the stress of a
+particle through a virtual function call to the matching sub-material, which is not permitted in a
+kernel (\cref{sec:sycl_ck}).
+The fish case therefore defines its own composite material, whose kernel class contains one kernel
+object for each of the three sub-materials: muscle, tissue and bone.
+For every particle, the kernel reads the material index and evaluates the stress of the corresponding
+sub-material through an explicit case distinction, so no virtual function call is needed.
+The same kernel also supplies the pairwise damping stress of \cref{eq:solid_damping}, which it
+evaluates for all three regions using the composite sound speed, the largest of the three,
+that of the bone (\cref{sec:solid_regions}).
+
+The active muscle model also needed a kernel of its own.
+Its stress \cref{eq:active_stress} requires the active part $\mat{F}^{\mathrm{a}}$ of the deformation
+gradient, which follows from a Cholesky factorisation of $\mat{I} + 2\,\mathbb{E}^{\mathrm{a}}$
+(\cref{eq:active_split}).
+The general factorisation of the Eigen library, on which SPHinXsys builds, cannot be used in device
+code.
+Since the matrix is symmetric, positive definite and of size $2 \times 2$, the kernel computes the
+lower-triangular factor directly,
+\begin{equation}
+  F^{\mathrm{a}}_{11} = \sqrt{1 + 2\,\mathbb{E}^{\mathrm{a}}_{11}},
+  \qquad
+  F^{\mathrm{a}}_{21} = \frac{2\,\mathbb{E}^{\mathrm{a}}_{21}}{F^{\mathrm{a}}_{11}},
+  \qquad
+  F^{\mathrm{a}}_{22} = \sqrt{1 + 2\,\mathbb{E}^{\mathrm{a}}_{22} - \left(F^{\mathrm{a}}_{21}\right)^{2}},
+  \qquad
+  F^{\mathrm{a}}_{12} = 0 .
+  \label{eq:cholesky}
+\end{equation}
+
+Global variables of the case, such as the position and length of the fish and the coefficients of its
+outline, are ordinary non-constant variables in host memory and cannot be read inside a kernel.
+The kernels that assign the material index and impose the active strain therefore keep copies of
+these values as members, which are copied when the kernel objects are built.
+The amplitude, the frequency and the time constant of the active strain \cref{eq:active_wave} are
+written into the kernel as constants.
+The current time is read from the shared physical-time variable (\cref{sec:sycl_ck}), and the strain
+wave is evaluated at the initial position of each particle, which is stored in a separate variable at
+the start of the run.
+
+For the coupling, the case defines two small state dynamics.
+The first stores the positions of the fish particles before the solid sub-steps, and the second
+computes the averaged velocity and acceleration of \cref{eq:fsi_average} at the end of the acoustic
+step.
+The forces of the water on the fish are computed over the fish--water contact with the force classes
+of the library.
+These classes take the type of the corresponding fluid interaction over the water--fish contact as a
+template parameter, so the pressure force on the fish uses the same Riemann solver as the fluid and
+the viscous force the same viscosity.
+
+In the computing-kernel classes, the first half step of the solid evaluates only the stress term in
+\cref{eq:solid_momentum_discrete} and contains no damping.
+The numerical damping of \cref{sec:solid_damping} is therefore added as a separate interaction
+dynamics over the fish inner relation.
+It is executed in every solid sub-step before the first half step and enters the momentum equation as
+part of the prior force.
+The sub-steps themselves are executed in an explicit loop within the main program, as described in
+\cref{sec:time_integration}.
+This loop is limited to \num{10000} sub-steps per acoustic step, and a non-positive estimate of the
+solid time step terminates the loop with an error message.
+
+All open-boundary operations of \cref{sec:open_boundaries} run on the device as computing-kernel
+dynamics.
+These are the injection at the emitter, the inflow condition and the displacement constraint in the
+buffer, the free-stream velocity condition and the marking and deletion of particles at the disposer.
+The free-stream condition is a state dynamics of its own and is executed directly after the inflow
+condition at every acoustic step.
+The disposer of the computing-kernel classes marks every particle inside its box for deletion.
+Its box is therefore placed just outside the water, as described in \cref{sec:open_boundaries}, so
+that only particles that have left the water are removed.
+The mechanical energy of the water is likewise computed on the device by a reduce dynamics.
+%
+% =====================================================================
+\section{Problems found in the port}\label{sec:sycl_problems}%
+% =====================================================================
+Several problems encountered during the port led to design choices in the SYCL case.
+The runs were completed, but parts of the physics were computed incorrectly, making the underlying
+causes difficult to identify.
+
+In the early versions of the port, several boundary operations, such as the inflow condition, the
+free-stream velocity condition and the deletion of particles at the disposer, were executed on the
+host, either as original classes or as computing-kernel classes with the host policy.
+These operations wrote their results to the host arrays, whereas the device kernels continued
+operating on their own copies of the data (\cref{sec:sycl_ck}).
+As a consequence, the boundary conditions had no effect on the computed flow, and no error was
+reported.
+The averaged velocity and acceleration of the fish were affected in the same way, so the fluid
+treated the fish as a wall at rest.
+For this reason, every operation within the time loop of the SYCL case is executed under the main
+policy, and the host is used only for the two set-up operations before the loop.
+
+In addition, the elastic fish became unstable even without active strain.
+The instability originated from the missing damping in the first half step of the solid
+(\cref{sec:sycl_port}).
+Without damping, spurious oscillations of the solid particles are not suppressed
+(\cref{sec:solid_damping}).
+The instability was removed by adding damping as a separate dynamics in every solid sub-step.
+
+Initially, the solid sub-steps were also performed only once per advection step.
+The fish then experienced the pressure forces of several acoustic steps simultaneously and lagged
+behind the fluid, while the number of solid sub-steps increased steadily during the run.
+The solid is therefore advanced through every acoustic step with the pressure force of that step, as
+described in \cref{sec:time_integration}.
+
+A further problem was a large rise in the mechanical energy of the water shortly after the start,
+although the fish begins to move only gradually (\cref{eq:active_wave}).
+It was caused by evaluating the density summation \cref{eq:density_reinit} without the factor
+$\bar{C}$, the initial average of the summation that rescales it to one
+(\cref{sec:density_reinit}).
+On a regular lattice with $h = 1.3\,\Delta x$, the summation of the Wendland kernel yields about
+1.0105 instead of one, so the water started about \SI{1}{\percent} too dense, and the resulting
+pressure set it in motion.
+In the SYCL case, $\bar{C}$ is therefore determined once at the start as the average of the
+summation over the fluid particles in which it exceeds one, and the neighbour contributions of every
+subsequent summation are divided by this value.
+
+The last problem concerned the force of the fluid particles.
+The acoustic time step \cref{eq:time_steps} is evaluated from the total force of each fluid particle
+from the previous step, before the first half step adds the new pressure force to it.
+Since the force was not declared as an evolving variable, it was not reordered when the particles
+were sorted in memory, and the time step was evaluated with the forces of other particles.
+The force is therefore declared as an evolving variable, so that it is sorted together with the
+particles and also written to restart files (\cref{ch:restart}).
+%
+% =====================================================================
+\section{One code on CPU and GPU devices}\label{sec:sycl_devices}%
+% =====================================================================
+The SYCL case uses a single source code, and the device on which it runs is chosen when the library
+is built and when the program starts.
+SYCL support is enabled by a SPHinXsys build option, which also sets the library to single
+precision.
+The device code is generated for the targets specified in a further build option, and a single
+executable can contain code for several targets, for example, NVIDIA \acp{GPU} and \acp{CPU}.
+At run time, the SYCL runtime selects one device, and all kernels in the run are executed on it.
+The environment variable \texttt{ONEAPI\_DEVICE\_SELECTOR} of the oneAPI runtime restricts this
+choice, so the same executable runs on the \ac{GPU} or the \ac{CPU} without recompilation.
+In this work, the executable contains code for an NVIDIA \ac{GPU} and, through the OpenCL runtime,
+for the \ac{CPU} of the same computer.
+The hardware and build details are listed in \cref{sec:res_setup} and \cref{app:setup}.
+
+The program measures its own run time.
+The total wall time is measured from the end of initialisation to the end of the time loop,
+excluding the time spent writing particle states to files.
+The time spent in the acoustic steps, including the solid sub-steps, is accumulated separately.
+The measured times on both devices are compared in \cref{ch:results}.
+%
